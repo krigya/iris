@@ -1,2 +1,11 @@
 anthropic>=0.40
 python-dotenv>=1.0
+# Phase 2 - voice
+numpy
+sounddevice
+faster-whisper
+piper-tts
+pyttsx3
+# GPU speech-to-text on Windows
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
