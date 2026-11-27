@@ -4,7 +4,7 @@ import re
 import anthropic
 
 import config
-from tools import get_schemas, run_tool
+from tools import get_schemas, run_tool, screen
 from memory.file_index import start_background_indexer
 from .prompts import build_system_prompt, stamp
 
@@ -50,6 +50,13 @@ class Brain:
             h.pop(0)
         self.history = h
 
+    def _drop_old_screenshots(self):
+        """Keep only the newest screenshot in memory - each one is thousands of tokens."""
+        for msg in self.history:
+            if msg["role"] == "user" and isinstance(msg["content"], list):
+                msg["content"] = [b if b.get("type") != "image" else {"type": "text", "text": "[older screenshot removed]"}
+                                  for b in msg["content"]]
+
     def reset(self):
         self.history.clear()
 
@@ -77,7 +84,24 @@ class Brain:
 
     def chat_stream(self, user_text: str, force_deep: bool = False, voice: bool = False):
         """Yield the reply text piece by piece as it's generated (runs tools in between)."""
-        self.history.append({"role": "user", "content": stamp(user_text)})
+        content = stamp(user_text)
+        if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
+            yield "Let me take a look.\n"
+            print("\n[tool] screenshot (automatic)")
+            if screen.brain_sees_images():
+                # brain can see: give it the actual screenshot, not a description of it
+                self._drop_old_screenshots()
+                title, image = screen.capture()
+                content = [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
+                    {"type": "text", "text": f"{content}\n\n(Attached: a screenshot of his screen right now. "
+                                             f"Active window: '{title}'. Read it carefully, including tables, "
+                                             f"numbers, exponents and equations, and answer from it.)"},
+                ]
+            else:
+                seen = run_tool("look_at_screen", {"question": user_text})
+                content += f"\n\n<screen>\n{seen}\n</screen>\n(You just looked at his screen; answer from this.)"
+        self.history.append({"role": "user", "content": content})
         model = self.pick_model(user_text, force_deep)
         said = []
         try:
@@ -100,6 +124,8 @@ class Brain:
                     self._warned = True
 
                 if final.stop_reason != "tool_use":
+                    if not "".join(said).strip():      # never go silent
+                        yield "Sorry, I lost my train of thought there. Could you say that again?"
                     self._trim_history()
                     return
 
