@@ -24,7 +24,7 @@ WAKE = re.compile(r"\b(?:hey|hi|ok|okay|yo)?[\s,]*\b(iris|irus|iras|irish|eyeris
                   re.IGNORECASE)
 SLEEP = re.compile(r"\b(go to sleep|stop listening|sleep mode)\b", re.IGNORECASE)
 WAKE_UP = re.compile(r"\b(wake up|start listening)\b", re.IGNORECASE)
-QUIT = re.compile(r"\b(shut ?down|power down|turn off)\b", re.IGNORECASE)
+QUIT = re.compile(r"\b(shut ?down|power (down|off)|turn (yourself )?off|quit|exit|log off|go offline)\b", re.IGNORECASE)
 
 
 def main():
@@ -60,7 +60,7 @@ def main():
             m = WAKE.search(text)
             if not m:
                 continue                      # not talking to Iris
-            command = text[m.end():].strip(" ,.!?")
+            command = (text[:m.start()] + " " + text[m.end():]).strip(" ,.!?")
         follow_up = False
 
         print(f"You: {text}")
@@ -86,6 +86,14 @@ def main():
             if not command:
                 continue
             print(f"You: {command}")
+            command = WAKE.sub(" ", command).strip(" ,.!?")
+            if QUIT.search(command):
+                speaker.say("Powering down.", interruptible=False)
+                break
+            if SLEEP.search(command):
+                asleep = True
+                speaker.say("Going quiet. Say Iris, wake up, when you need me.", interruptible=False)
+                continue
 
         # --- think and speak (streamed: she starts talking on the first sentence) ---
         t_ask = time.time()

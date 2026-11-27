@@ -15,3 +15,6 @@ nvidia-cudnn-cu12==9.*
 pypdf
 python-docx
 python-pptx
+# Phase 3 - screen vision
+mss
+pillow
