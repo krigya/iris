@@ -8,6 +8,8 @@ import numpy as np
 from .mic import SAMPLE_RATE
 
 WHISPER_MODEL = os.getenv("IRIS_WHISPER_MODEL", "small.en")
+# "cpu" keeps the GPU free for the brain (sharing it cost ~2 s per reply). "cuda" = GPU.
+WHISPER_DEVICE = os.getenv("IRIS_WHISPER_DEVICE", "cpu")
 
 
 def _add_cuda_dlls():
@@ -22,6 +24,11 @@ def _add_cuda_dlls():
 
 def load_whisper():
     from faster_whisper import WhisperModel
+    if WHISPER_DEVICE == "cpu":
+        model = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8",
+                             cpu_threads=max(4, (os.cpu_count() or 8) // 2))
+        print(f"[stt] whisper '{WHISPER_MODEL}' on CPU")
+        return model
     _add_cuda_dlls()
     try:
         model = WhisperModel(WHISPER_MODEL, device="cuda", compute_type="float16")

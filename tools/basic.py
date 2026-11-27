@@ -1,14 +1,12 @@
-"""Starter tools. Copy this pattern for every new ability."""
+"""Starter tools. Copy this pattern for every new ability.
+(No time tool: the current time is already in Iris's instructions, so she never needs a round trip for it.)"""
+import os
+import subprocess
 import webbrowser
 from datetime import datetime
 
 import config
 from . import tool
-
-
-@tool("get_time", "Get the current local date and time.")
-def get_time():
-    return datetime.now().strftime("%A %d %B %Y, %H:%M:%S")
 
 
 @tool(
@@ -32,7 +30,6 @@ def remember(fact: str):
     ["url"],
 )
 def open_website(url: str):
-    import os, subprocess
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
     chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"

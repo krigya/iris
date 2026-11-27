@@ -1,9 +1,20 @@
 """The core of Iris. Every interface (terminal, voice, phone) talks to this."""
+import re
+
 import anthropic
 
 import config
 from tools import get_schemas, run_tool
-from .prompts import build_system_prompt
+from memory.file_index import start_background_indexer
+from .prompts import build_system_prompt, stamp
+
+VOICE_RULES = """
+
+VOICE MODE - everything you write is read aloud by text-to-speech, so write exactly how a person would SAY it:
+- Numbers and maths in words: "about zero point five seven seven", "the limit as n goes to infinity of H n minus the natural log of n".
+- No symbols, equations, Greek letters, subscripts, lists, headings or markdown.
+- Talk like a person, not a textbook: contractions, natural rhythm, 2-4 sentences unless he asks for more.
+- If something really needs to be written down (derivations, code, long lists), give the spoken gist and offer to put it on screen."""
 
 # Words that suggest a request needs the smarter (slower) model.
 _DEEP_HINTS = (
@@ -18,6 +29,8 @@ class Brain:
             raise RuntimeError("ANTHROPIC_API_KEY missing - copy .env.example to .env and add your key.")
         self.client = anthropic.Anthropic(api_key=config.API_KEY, base_url=config.BASE_URL)
         self.history: list[dict] = []
+        self._warned = False
+        start_background_indexer()
 
     # ---------- routing ----------
     def pick_model(self, text: str, force_deep: bool = False) -> str:
@@ -41,34 +54,77 @@ class Brain:
         self.history.clear()
 
     # ---------- main entry ----------
-    def chat(self, user_text: str, force_deep: bool = False) -> str:
-        self.history.append({"role": "user", "content": user_text})
+    def _system(self, voice: bool = False) -> str:
+        prompt = build_system_prompt()
+        if voice:
+            prompt += VOICE_RULES
+        if config.BASE_URL:              # local Qwen: skip hidden reasoning, it adds seconds of delay
+            prompt += "\n/no_think"
+        return prompt
+
+    def warm_up(self, voice: bool = False):
+        """Load the model AND pre-read Iris's instructions now, so the first real reply is fast."""
+        try:
+            self.client.messages.create(model=config.FAST_MODEL, max_tokens=1, **self._no_think(),
+                                        system=self._system(voice), tools=get_schemas(),
+                                        messages=[{"role": "user", "content": stamp("hi")}])
+        except Exception as e:
+            print(f"[brain] warm-up failed: {e}")
+
+    def _no_think(self) -> dict:
+        # Ollama: turn Qwen's hidden reasoning off (it added 2-9 s per reply). Not sent to the real Claude API.
+        return {"thinking": {"type": "disabled"}} if config.BASE_URL else {}
+
+    def chat_stream(self, user_text: str, force_deep: bool = False, voice: bool = False):
+        """Yield the reply text piece by piece as it's generated (runs tools in between)."""
+        self.history.append({"role": "user", "content": stamp(user_text)})
         model = self.pick_model(user_text, force_deep)
+        said = []
+        try:
+            for _ in range(config.MAX_TOOL_ROUNDS):
+                with self.client.messages.stream(
+                    model=model,
+                    max_tokens=config.MAX_TOKENS,
+                    system=self._system(voice),
+                    tools=get_schemas(),
+                    messages=self.history,
+                    **self._no_think(),
+                ) as stream:
+                    for text in stream.text_stream:
+                        said.append(text)
+                        yield text
+                    final = stream.get_final_message()
+                self.history.append({"role": "assistant", "content": final.content})
+                if any(b.type == "thinking" for b in final.content) and not self._warned:
+                    print("\n[brain] warning: the model is still 'thinking' before answering - this is slow")
+                    self._warned = True
 
-        for _ in range(config.MAX_TOOL_ROUNDS):
-            resp = self.client.messages.create(
-                model=model,
-                max_tokens=config.MAX_TOKENS,
-                system=build_system_prompt(),
-                tools=get_schemas(),
-                messages=self.history,
-            )
-            self.history.append({"role": "assistant", "content": resp.content})
+                if final.stop_reason != "tool_use":
+                    self._trim_history()
+                    return
 
-            if resp.stop_reason != "tool_use":
-                self._trim_history()
-                return "".join(b.text for b in resp.content if b.type == "text").strip()
+                if said:
+                    yield "\n"                     # end of a pre-tool sentence ("Let me check.") - speak it now
+                results = []
+                for block in final.content:
+                    if block.type == "tool_use":
+                        print(f"\n[tool] {block.name}({block.input})")
+                        results.append({
+                            "type": "tool_result",
+                            "tool_use_id": block.id,
+                            "content": run_tool(block.name, block.input),
+                        })
+                self.history.append({"role": "user", "content": results})
 
-            # Run every tool Claude asked for, send results back.
-            results = []
-            for block in resp.content:
-                if block.type == "tool_use":
-                    output = run_tool(block.name, block.input)
-                    results.append({
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": output,
-                    })
-            self.history.append({"role": "user", "content": results})
+            yield "I got stuck in a tool loop there. Try rephrasing?"
+        except GeneratorExit:
+            # Interrupted mid-reply: record what she managed to say so history stays valid.
+            if self.history[-1]["role"] == "user":
+                partial = "".join(said).strip()
+                self.history.append({"role": "assistant",
+                                     "content": (partial + " [interrupted]") if partial else "[interrupted]"})
+            raise
 
-        return "I got stuck in a tool loop there. Try rephrasing?"
+    def chat(self, user_text: str, force_deep: bool = False) -> str:
+        text = "".join(self.chat_stream(user_text, force_deep))
+        return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
