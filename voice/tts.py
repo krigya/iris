@@ -1,14 +1,14 @@
-"""Text-to-speech. Uses Piper if a voice is downloaded, else falls back to Windows' built-in voice."""
+"""Text-to-speech. Piper voice if downloaded, else Windows' built-in voice."""
 import os
 import re
-from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
 
 import config
+from .mic import wait_for_barge_in
 
-VOICE_NAME = os.getenv("IRIS_VOICE", "en_GB-alan-medium")
+VOICE_NAME = os.getenv("IRIS_VOICE", "en_GB-jenny_dioco-medium")
 VOICE_PATH = config.ROOT / "voices" / f"{VOICE_NAME}.onnx"
 
 
@@ -28,17 +28,26 @@ class Speaker:
         else:
             import pyttsx3
             self.engine = pyttsx3.init()
-            print("[tts] Piper voice not found, using Windows voice")
+            print(f"[tts] {VOICE_NAME} not found in voices/, using Windows voice")
 
-    def say(self, text: str):
+    def say(self, text: str, interruptible: bool = True):
+        """Speak text. Returns captured audio blocks if you interrupted, else None."""
         text = clean_for_speech(text)
         if not text:
-            return
-        if self.piper:
-            chunks = list(self.piper.synthesize(text))
-            audio = np.concatenate([c.audio_float_array for c in chunks])
-            sd.play(audio, chunks[0].sample_rate)
-            sd.wait()
-        else:
+            return None
+        if not self.piper:
             self.engine.say(text)
             self.engine.runAndWait()
+            return None
+
+        chunks = list(self.piper.synthesize(text))
+        audio = np.concatenate([c.audio_float_array for c in chunks])
+        rate = chunks[0].sample_rate
+        sd.play(audio, rate)
+        if interruptible:
+            captured = wait_for_barge_in(len(audio) / rate)
+            if captured:
+                sd.stop()
+                return captured
+        sd.wait()
+        return None
