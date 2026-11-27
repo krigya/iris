@@ -5,7 +5,13 @@ numpy
 sounddevice
 faster-whisper
 piper-tts
+kokoro-onnx
+num2words
 pyttsx3
 # GPU speech-to-text on Windows
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*
+# Phase 3 - file reading
+pypdf
+python-docx
+python-pptx

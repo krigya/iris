@@ -8,7 +8,7 @@ import sounddevice as sd
 SAMPLE_RATE = 16000
 BLOCK = 0.1                                   # seconds per block
 FRAMES = int(SAMPLE_RATE * BLOCK)
-SILENCE_END = 0.9                             # pause length that ends an utterance
+SILENCE_END = float(os.getenv("IRIS_SILENCE_END", "0.7"))   # pause length that ends an utterance
 MAX_SECONDS = 20
 MIN_THRESHOLD = float(os.getenv("IRIS_MIC_THRESHOLD", "0.008"))
 BARGE_IN_BLOCKS = 3                           # 0.3 s of speech interrupts Iris

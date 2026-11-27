@@ -8,11 +8,12 @@ Talk over her to interrupt.
 """
 import os
 import re
+import time
 
 import anthropic
 
 from brain import Brain
-from voice.mic import calibrate, record_utterance
+from voice.mic import SILENCE_END, calibrate, record_utterance
 from voice.stt import load_whisper, transcribe
 from voice.tts import Speaker
 
@@ -31,6 +32,8 @@ def main():
     iris = Brain()
     whisper = load_whisper()
     speaker = Speaker()
+    print("Loading brain onto GPU...")
+    iris.warm_up(voice=True)
     print("Calibrating mic - stay quiet for a second...")
     calibrate()
     speaker.say("Iris online.", interruptible=False)
@@ -44,6 +47,7 @@ def main():
         audio = record_utterance(start_timeout=FOLLOW_UP_SECONDS if follow_up and not prefix else None,
                                  prefix=prefix)
         prefix = None
+        t_heard = time.time()
         text = transcribe(whisper, audio)
         if not text:
             follow_up = False
@@ -83,14 +87,29 @@ def main():
                 continue
             print(f"You: {command}")
 
-        # --- think and speak ---
-        try:
-            reply = iris.chat(command)
-        except anthropic.APIError as e:
-            reply = f"Error talking to the brain: {e}"
-        print(f"Iris: {reply}\n")
+        # --- think and speak (streamed: she starts talking on the first sentence) ---
+        t_ask = time.time()
+        first_sound, first_token = {}, {}
+        print("Iris: ", end="", flush=True)
 
-        captured = speaker.say(reply)
+        def tokens():
+            gen = iris.chat_stream(command, voice=True)
+            try:
+                for piece in gen:
+                    first_token.setdefault("t", time.time())
+                    print(piece, end="", flush=True)
+                    yield piece
+            except anthropic.APIError as e:
+                yield f"Error talking to the brain: {e}"
+            finally:
+                gen.close()
+
+        captured = speaker.speak_stream(tokens(), on_first_audio=lambda: first_sound.setdefault("t", time.time()))
+        now = time.time()
+        ack = first_sound.get("t", now) - t_heard + SILENCE_END
+        brain = first_token.get("t", now) - t_ask
+        print(f"\n[latency] pause {SILENCE_END:.1f}s | speech-to-text {t_ask - t_heard:.2f}s | "
+              f"brain first word {brain:.2f}s | she started talking {ack:.2f}s after you stopped\n")
         if captured:                          # you talked over her
             print("(interrupted)")
             prefix = captured
