@@ -1,16 +1,12 @@
-"""Microphone recording + speech-to-text (faster-whisper)."""
+"""Speech-to-text with faster-whisper (GPU if available)."""
 import os
 import sys
 import glob
-import time
 
 import numpy as np
-import sounddevice as sd
 
-SAMPLE_RATE = 16000
-BLOCK = 0.1               # seconds per audio block
-SILENCE_END = 1.0         # stop after this much silence once you've spoken
-MAX_SECONDS = 20
+from .mic import SAMPLE_RATE
+
 WHISPER_MODEL = os.getenv("IRIS_WHISPER_MODEL", "small.en")
 
 
@@ -37,36 +33,11 @@ def load_whisper():
     return model
 
 
-def record_until_silence() -> np.ndarray:
-    """Record from the default mic until you stop talking."""
-    frames = int(SAMPLE_RATE * BLOCK)
-    chunks, started, silent_for = [], False, 0.0
-
-    with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as stream:
-        # measure background noise for 0.3 s
-        noise = np.mean([np.sqrt(np.mean(stream.read(frames)[0] ** 2)) for _ in range(3)])
-        threshold = max(noise * 3, 0.01)
-        t0 = time.time()
-
-        while time.time() - t0 < MAX_SECONDS:
-            block = stream.read(frames)[0][:, 0]
-            loud = np.sqrt(np.mean(block ** 2)) > threshold
-            if loud:
-                started, silent_for = True, 0.0
-            elif started:
-                silent_for += BLOCK
-            if started:
-                chunks.append(block)
-                if silent_for >= SILENCE_END:
-                    break
-            elif time.time() - t0 > 6:      # never started talking
-                break
-
-    return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
-
-
 def transcribe(model, audio: np.ndarray) -> str:
     if audio.size < SAMPLE_RATE * 0.3:
         return ""
-    segments, _ = model.transcribe(audio, language="en", beam_size=1, vad_filter=True)
+    segments, _ = model.transcribe(
+        audio, language="en", beam_size=1, vad_filter=True,
+        initial_prompt="Iris, Agastya, UCL.",   # helps whisper spell names right
+    )
     return " ".join(s.text.strip() for s in segments).strip()
