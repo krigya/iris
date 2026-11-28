@@ -7,3 +7,8 @@ memory/*.db
 voices/
 memory/profile.md
 index_folders.txt
+memory/conversations/
+memory/daily/
+credentials.json
+memory/google_token.json
+memory/tracker.log

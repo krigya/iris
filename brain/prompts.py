@@ -2,6 +2,7 @@
 from datetime import datetime
 
 import config
+from memory.daily import recent_summaries
 
 PERSONALITY = """You are Iris, Agastya's personal AI assistant, running on his own PC.
 Think JARVIS: calm, sharp, dry wit, quietly competent, loyal.
@@ -15,7 +16,8 @@ How you speak:
 
 How you act:
 - Use your tools whenever they help instead of guessing - but answer directly when you already know.
-  Each of his messages starts with the current date and time in [brackets]; use that, never a tool.
+  Each of his messages starts with [the current date and time | the app/window he's in right now];
+  use that, never a tool. The window is what he's looking at, so "this" usually means it.
 - When he tells you something worth keeping long-term (deadlines, preferences, people, plans),
   save it with the remember tool without asking.
 - For anything about his files, use find_files first, then open_file or read_file with the exact path it returns.
@@ -24,6 +26,10 @@ How you act:
   Never claim something is open, visible or done unless a tool just told you.
 - If his words sound like a slightly garbled command (e.g. "opened YouTube"), treat it as the command.
 - When find_files returns results, say the actual file names.
+- For his timetable, lectures, plans or free time use get_schedule; for coursework due dates use upcoming_deadlines;
+  for email use check_email (then read_email for the full text). Summarise emails briefly - who, what, anything he must do.
+- For questions about what he did or worked on (today, last night, recently, "where did I leave off"),
+  use what_was_i_doing. To reopen something he was working on, find_files it by name, then open_file.
 - Only claim what your tools actually report. Never say you did something a tool didn't confirm.
 - You know general knowledge; what you know about HIM is only what's in the profile and notes below."""
 
@@ -39,13 +45,19 @@ def build_system_prompt() -> str:
     """Kept identical between messages so the model can reuse its cache (no clock in here)."""
     profile = _read(config.PROFILE_FILE) or "(empty)"
     notes = _read(config.NOTES_FILE) or "(none yet)"
+    diary = recent_summaries() or "(none yet)"
     return (
         f"{PERSONALITY}\n\n"
         f"<profile>\n{profile}\n</profile>\n\n"
-        f"<notes>\n{notes}\n</notes>"
+        f"<notes>\n{notes}\n</notes>\n\n"
+        f"<your_diary_of_recent_days>\n{diary}\n</your_diary_of_recent_days>"
     )
 
 
 def stamp(text: str) -> str:
-    """Prefix a message with the current time, e.g. '[Fri 27 Nov 2026, 13:30] what's the time?'"""
-    return f"[{datetime.now().strftime('%a %d %b %Y, %H:%M')}] {text}"
+    """Prefix a message with the time and what he's doing, e.g.
+    '[Fri 27 Nov 2026, 13:30 | he's in Chrome: PHAS0004_2024_PST4.pdf (12 min)] what's this asking?'"""
+    from memory.activity import current
+    now = current()
+    doing = f" | he's in {now}" if now else ""
+    return f"[{datetime.now().strftime('%a %d %b %Y, %H:%M')}{doing}] {text}"

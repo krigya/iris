@@ -18,3 +18,8 @@ python-pptx
 # Phase 3 - screen vision
 mss
 pillow
+# Phase 4 - calendars and email
+icalendar
+recurring-ical-events
+google-api-python-client
+google-auth-oauthlib

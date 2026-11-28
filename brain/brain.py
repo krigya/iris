@@ -5,12 +5,14 @@ import anthropic
 
 import config
 from tools import get_schemas, run_tool, screen
+from memory import activity, daily
 from memory.file_index import start_background_indexer
 from .prompts import build_system_prompt, stamp
 
 VOICE_RULES = """
 
 VOICE MODE - everything you write is read aloud by text-to-speech, so write exactly how a person would SAY it:
+- Times the way people say them: "one pm", "half two", "quarter past ten" - never "13:00" or "1.00".
 - Numbers and maths in words: "about zero point five seven seven", "the limit as n goes to infinity of H n minus the natural log of n".
 - No symbols, equations, Greek letters, subscripts, lists, headings or markdown.
 - Talk like a person, not a textbook: contractions, natural rhythm, 2-4 sentences unless he asks for more.
@@ -31,6 +33,8 @@ class Brain:
         self.history: list[dict] = []
         self._warned = False
         start_background_indexer()
+        activity.start_tracker()
+        daily.start_diary_writer(self.client, config.FAST_MODEL, self._no_think())
 
     # ---------- routing ----------
     def pick_model(self, text: str, force_deep: bool = False) -> str:
@@ -126,6 +130,7 @@ class Brain:
                 if final.stop_reason != "tool_use":
                     if not "".join(said).strip():      # never go silent
                         yield "Sorry, I lost my train of thought there. Could you say that again?"
+                    daily.log_turn(user_text, "".join(said).strip())
                     self._trim_history()
                     return
 
@@ -145,6 +150,7 @@ class Brain:
             yield "I got stuck in a tool loop there. Try rephrasing?"
         except GeneratorExit:
             # Interrupted mid-reply: record what she managed to say so history stays valid.
+            daily.log_turn(user_text, "".join(said).strip() + " [interrupted]")
             if self.history[-1]["role"] == "user":
                 partial = "".join(said).strip()
                 self.history.append({"role": "assistant",
