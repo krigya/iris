@@ -16,11 +16,12 @@ Every interface talks to the same `Brain`, so Iris is one assistant everywhere.
 ## Roadmap
 - [x] Phase 0 – setup
 - [x] Phase 1 – text brain, profile, tools
-- [ ] Phase 2 – voice (wake word, faster-whisper, Piper)
-- [ ] Phase 3 – file index, activity log, long-term memory
-- [ ] Phase 4 – calendar, email, more tools
+- [x] Phase 2 – voice (wake word, faster-whisper, Piper)
+- [x] Phase 3 – file index, activity log
+- [x] Phase 4 – calendar, email, more tools
 - [ ] Phase 5 – two-way phone calls (Twilio Conversation Relay)
 - [ ] Phase 6 – polish
+- [ ] Phase 7 -long-term memory
 
 ## Setup (Windows)
 ```powershell
