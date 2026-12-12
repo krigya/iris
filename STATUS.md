@@ -26,5 +26,11 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - Gmail/Google Calendar code exists (`integrations/google.py`) but not set up (needs credentials.json). UCL Outlook not attempted (may need IT admin consent).
 - Not yet built: n8n, phone calls, dashboard, multi-user.
 
+## Stage 0 (tidy up)
+- Quit (tray, "Iris, shut down", Ctrl+C in voice_main/main) now unloads the Ollama models (`brain/ollama.py`, keep_alive=0, falls back to `ollama stop`).
+- README rewritten for the portfolio; `.env.example` matches the real Ollama setup.
+- `memory/profile.md` untracked (public repo); template at `memory/profile.example.md`.
+- Still to do: record demo clip; `integrations/telegram.py` was never committed.
+
 ## Next up
-Stage 0 (tidy up) -> Stage 1 (model switchboard). See ROADMAP.md.
+Stage 1 (model switchboard). See ROADMAP.md.

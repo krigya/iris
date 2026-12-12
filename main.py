@@ -8,6 +8,7 @@ Commands:
 import anthropic
 
 from brain import Brain
+from brain.ollama import unload_models
 
 
 def main():
@@ -42,4 +43,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        unload_models()

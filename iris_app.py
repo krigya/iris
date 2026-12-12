@@ -177,6 +177,15 @@ def make_tray(on_sleep_toggle, on_quit):
     return icon, update
 
 
+def shutdown():
+    """Quit Iris and unload the brain from the GPU (like `ollama stop`). Safe to call twice."""
+    try:
+        from brain.ollama import unload_models
+        unload_models()
+    finally:
+        os._exit(0)
+
+
 def main():
     # only one Iris at a time
     lock = socket.socket()
@@ -191,7 +200,7 @@ def main():
 
     def quit_all():
         log("quit from tray")
-        os._exit(0)
+        shutdown()
 
     def toggle_sleep():
         if hasattr(loop, "speaker"):
@@ -208,7 +217,7 @@ def main():
             ui.state("error")
             ui.heard("Something went wrong - right-click the tray icon > Open log")
             time.sleep(8)
-        os._exit(0)
+        shutdown()
 
     threading.Thread(target=voice_thread, daemon=True).start()
     Overlay(ui, tray_update).root.mainloop()

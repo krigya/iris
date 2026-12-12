@@ -22,3 +22,5 @@
 | Hosted models via API, not a rented 24/7 GPU server | 24/7 GPU (~$600+/month) vs pennies per month via API at Iris's usage. |
 | Speed is sacred | Everyday replies must stay ~1-1.5 s; big models only for hard requests. |
 | Deliver code as zips of only changed files, extracted to C:\dev | Never ship `.env`, `memory/`, `index_folders.txt` or his personal edits. |
+| Quitting Iris unloads the models (keep_alive=0) | OLLAMA_KEEP_ALIVE=-1 otherwise keeps ~6-10 GB of VRAM in use after Iris closes. |
+| `memory/profile.md` is not in git; `profile.example.md` is | Repo is public. |

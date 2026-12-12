@@ -1,5 +1,6 @@
 """Iris in the terminal (handy for debugging - shows latency lines).
 For the normal hidden version with the floating orb, run iris_app.py (or the 'Iris' shortcut)."""
+from brain.ollama import unload_models
 from voice.loop import VoiceLoop
 
 
@@ -27,3 +28,5 @@ if __name__ == "__main__":
         loop.run()
     except KeyboardInterrupt:
         print("\nIris: Powering down.")
+    finally:
+        unload_models()
