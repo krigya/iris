@@ -18,3 +18,14 @@ NOTES_FILE = MEMORY_DIR / "notes.md"
 MAX_TOKENS = 1024
 MAX_HISTORY = 40          # messages kept in short-term memory
 MAX_TOOL_ROUNDS = 6       # safety cap on tool loops per turn
+
+
+def log(msg: str):
+    """Print and append to memory/iris.log (the orb version has no terminal, so this is where errors go)."""
+    from datetime import datetime
+    print(msg)
+    try:
+        with open(MEMORY_DIR / "iris.log", "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+    except Exception:
+        pass

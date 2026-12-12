@@ -11,7 +11,10 @@ FRAMES = int(SAMPLE_RATE * BLOCK)
 SILENCE_END = float(os.getenv("IRIS_SILENCE_END", "0.7"))   # pause length that ends an utterance
 MAX_SECONDS = 20
 MIN_THRESHOLD = float(os.getenv("IRIS_MIC_THRESHOLD", "0.008"))
-BARGE_IN_BLOCKS = 3                           # 0.3 s of speech interrupts Iris
+# Interrupting Iris: needs this many 0.1 s blocks of speech, this many times louder than background.
+BARGE_IN = os.getenv("IRIS_BARGE_IN", "1") != "0"                   # IRIS_BARGE_IN=0 turns interrupting off
+BARGE_IN_BLOCKS = int(os.getenv("IRIS_BARGE_IN_BLOCKS", "5"))        # 0.5 s - typing/coughs don't count
+BARGE_IN_FACTOR = float(os.getenv("IRIS_BARGE_IN_FACTOR", "2.0"))
 
 _threshold = MIN_THRESHOLD
 
@@ -63,12 +66,15 @@ def record_utterance(start_timeout: float | None = None, prefix: list | None = N
 def wait_for_barge_in(duration: float):
     """While Iris speaks for `duration` seconds, watch the mic.
     Returns captured speech blocks if you interrupted, else None."""
+    if not BARGE_IN:
+        time.sleep(duration)
+        return None
     loud_run, captured = 0, []
     end = time.time() + duration
     with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as s:
         while time.time() < end:
             block = s.read(FRAMES)[0][:, 0]
-            if is_loud(block):
+            if _rms(block) > _threshold * BARGE_IN_FACTOR:
                 loud_run += 1
                 captured.append(block)
                 if loud_run >= BARGE_IN_BLOCKS:

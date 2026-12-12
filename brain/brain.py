@@ -18,6 +18,14 @@ VOICE MODE - everything you write is read aloud by text-to-speech, so write exac
 - Talk like a person, not a textbook: contractions, natural rhythm, 2-4 sentences unless he asks for more.
 - If something really needs to be written down (derivations, code, long lists), give the spoken gist and offer to put it on screen."""
 
+# Tools that actually DO something, and words that claim something was done.
+ACTION_TOOLS = {"type_text", "insert_latex", "press_keys", "open_chat", "open_app", "open_website",
+                "open_file", "game_action", "remember"}
+CLAIMS_ACTION = re.compile(
+    r"\b(i'?ve|i have|i)\s+(just\s+|now\s+|already\s+)?(typed|inserted|written|wrote|pasted|opened|pressed|"
+    r"saved|put|entered|added|navigated|sent)\b|\b(typed|inserted|pasted|saved) (it|that|this)\b|"
+    r"\b(it'?s|is) (now )?(typed|inserted|open|opened|saved)\b", re.IGNORECASE)
+
 # Words that suggest a request needs the smarter (slower) model.
 _DEEP_HINTS = (
     "explain", "plan", "analyse", "analyze", "code", "write", "derive",
@@ -107,7 +115,7 @@ class Brain:
                 content += f"\n\n<screen>\n{seen}\n</screen>\n(You just looked at his screen; answer from this.)"
         self.history.append({"role": "user", "content": content})
         model = self.pick_model(user_text, force_deep)
-        said = []
+        said, tools_used, checked = [], set(), False
         try:
             for _ in range(config.MAX_TOOL_ROUNDS):
                 with self.client.messages.stream(
@@ -128,6 +136,16 @@ class Brain:
                     self._warned = True
 
                 if final.stop_reason != "tool_use":
+                    # lie detector: she claimed she did something, but no action tool ran this turn
+                    if not checked and not (tools_used & ACTION_TOOLS) and CLAIMS_ACTION.search("".join(said)):
+                        checked = True
+                        config.log(f"[check] claimed an action without a tool: {''.join(said)[:120]!r}")
+                        self.history.append({"role": "user", "content": (
+                            "(Automatic check from Iris's code, not from Agastya: you said you did something, "
+                            "but you did NOT call any tool, so NOTHING happened. Call the correct tool right now. "
+                            "If no tool can do it, say in one sentence that you can't do that yet.)")})
+                        yield "\n"
+                        continue
                     if not "".join(said).strip():      # never go silent
                         yield "Sorry, I lost my train of thought there. Could you say that again?"
                     daily.log_turn(user_text, "".join(said).strip())
@@ -139,7 +157,7 @@ class Brain:
                 results = []
                 for block in final.content:
                     if block.type == "tool_use":
-                        print(f"\n[tool] {block.name}({block.input})")
+                        tools_used.add(block.name)
                         results.append({
                             "type": "tool_result",
                             "tool_use_id": block.id,

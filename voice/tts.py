@@ -122,7 +122,8 @@ class Speaker:
                     if audio is not None:
                         q.put((audio, rate))
             except Exception as e:
-                print(f"\n[tts] error: {e}")
+                import traceback
+                config.log(f"[tts] error: {e}\n{traceback.format_exc()}")
             finally:
                 gen.close()
                 if hasattr(token_stream, "close"):

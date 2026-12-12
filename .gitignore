@@ -12,3 +12,4 @@ memory/daily/
 credentials.json
 memory/google_token.json
 memory/tracker.log
+memory/iris.log

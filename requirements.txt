@@ -23,3 +23,7 @@ icalendar
 recurring-ical-events
 google-api-python-client
 google-auth-oauthlib
+# Phase 6 - tray app
+pystray
+# Phase 6 - hands (clipboard)
+pywin32; sys_platform == 'win32'
