@@ -24,3 +24,9 @@
 | Deliver code as zips of only changed files, extracted to C:\dev | Never ship `.env`, `memory/`, `index_folders.txt` or his personal edits. |
 | Quitting Iris unloads the models (keep_alive=0) | OLLAMA_KEEP_ALIVE=-1 otherwise keeps ~6-10 GB of VRAM in use after Iris closes. |
 | `memory/profile.md` is not in git; `profile.example.md` is | Repo is public. |
+| Fast-path skills (`skills/`) answer time/date, timers, volume, media keys and "which model" in code before the brain | No LLM call: replies in milliseconds and can't hallucinate. Strict whole-sentence regexes, so anything more complex still goes to the brain. Skill turns are added to brain history so follow-ups work. |
+| Bare "stop", "continue", "back", "next" are NOT media skills | They also mean "stop walking" (game_action) or "carry on". Need "stop the music", "next song" etc. |
+| Media/volume keys refused from Telegram (`remote=True`) and in anti-cheat games | Same rules as hands. Media keys can't send or submit, so no confirmation needed. |
+| Timers persist in `memory/timers.json`, written atomically on every set/cancel/ring; loaded once, lazily | Survive restarts. Lazy load means a timer set before the voice loop starts can't overwrite saved ones. |
+| Missed timers (ended while Iris was off) announced only if under 6 h old | Hearing about yesterday's pasta timer is noise. |
+| Timer Telegram ring uses the Bot API directly (`integrations/notify.py`), on its own thread | Works whether or not the Telegram bridge is running, adds no packages, never delays the spoken ring. |

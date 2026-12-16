@@ -57,6 +57,9 @@ def sentences(token_stream):
         yield buf.strip()
 
 
+_PLAY_LOCK = threading.RLock()
+
+
 class Speaker:
     def __init__(self):
         self.kokoro = self.piper = self.engine = None
@@ -88,14 +91,15 @@ class Speaker:
         return np.concatenate([c.audio_float_array for c in chunks]), chunks[0].sample_rate
 
     def _play(self, audio, rate, interruptible):
-        sd.play(audio, rate)
-        if interruptible:
-            captured = wait_for_barge_in(len(audio) / rate)
-            if captured:
-                sd.stop()
-                return captured
-        sd.wait()
-        return None
+        with _PLAY_LOCK:                      # a timer ringing mid-reply waits its turn instead of cutting her off
+            sd.play(audio, rate)
+            if interruptible:
+                captured = wait_for_barge_in(len(audio) / rate)
+                if captured:
+                    sd.stop()
+                    return captured
+            sd.wait()
+            return None
 
     def say(self, text: str, interruptible: bool = True):
         """Speak a complete piece of text. Returns captured audio if you interrupted."""

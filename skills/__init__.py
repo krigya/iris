@@ -1,0 +1,62 @@
+"""Fast-path skills: simple, common requests answered by code before the brain sees them.
+
+No LLM call, so they take milliseconds instead of ~1 s and can't hallucinate. Each skill is a strict,
+whole-sentence regex, so anything more complex ("what time is my lecture?") still goes to the brain.
+The brain logs every skill reply into its history, so follow-ups ("and how long is left?") make sense.
+
+Add a skill: decorate a function with @skill(pattern) in a module imported at the bottom of this file.
+The function gets (match, remote) and returns the reply, or None to let the brain handle it.
+"""
+import re
+import time
+import traceback
+
+import config
+
+_SKILLS: list[tuple[str, re.Pattern, callable]] = []
+last = {"name": None, "time": 0.0}          # the most recent skill, for "a bit more" style follow-ups
+
+# Polite wrappers that don't change the meaning ("Hey, could you please tell me what time it is?")
+_LEAD = re.compile(r"^(?:(?:hey|hi|ok|okay|so|um+|uh+|right|and|also|please|"
+                   r"can you|could you|would you|will you|can i get|tell me|quickly)\b[\s,]*)+", re.IGNORECASE)
+_TAIL = re.compile(r"[\s,]*\b(?:please|for me|thanks|thank you|mate|now|right now|real quick|quickly)$",
+                   re.IGNORECASE)
+
+
+def skill(pattern: str):
+    def deco(fn):
+        _SKILLS.append((fn.__name__, re.compile(pattern, re.IGNORECASE), fn))
+        return fn
+    return deco
+
+
+def normalise(text: str) -> str:
+    t = re.sub(r"\s+", " ", text.strip().lower().replace("’", "'"))
+    t = t.strip(" ,.!?")
+    for _ in range(3):                                   # "okay, please, can you ..."
+        t = _TAIL.sub("", _LEAD.sub("", t)).strip(" ,.!?")
+    return t
+
+
+def handle(text: str, remote: bool = False) -> str | None:
+    """The skill's reply if one matches the whole request, else None (the brain answers)."""
+    t = normalise(text)
+    if not t or len(t) > 80:                             # long requests are never "simple"
+        return None
+    for name, pattern, fn in _SKILLS:
+        m = pattern.fullmatch(t)
+        if not m:
+            continue
+        try:
+            reply = fn(m, remote)
+        except Exception as e:
+            config.log(f"[skill] {name} failed: {e}\n{traceback.format_exc()}")
+            reply = "Sorry, that didn't work."
+        if reply:
+            last.update(name=name, time=time.time())
+            config.log(f"[skill] {name}: {text!r} -> {reply!r}")
+            return reply
+    return None
+
+
+from . import model, clock, timers, media  # noqa: E402,F401  (registration order = priority)

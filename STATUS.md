@@ -32,5 +32,13 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - `memory/profile.md` untracked (public repo); template at `memory/profile.example.md`.
 - Still to do: record demo clip; `integrations/telegram.py` was never committed.
 
+## Fast-path skills (next-steps item 1 from the Osiris comparison)
+- `skills/` runs before the brain: time, date, year, timers (set / check / cancel, several at once, ring by voice), volume up/down/set/mute, play/pause, next/previous track, "which model are you using".
+- Replies go into brain history + the daily log, so the brain sees them for follow-ups. "A bit more" right after a volume change repeats it.
+- `Brain.chat(..., remote=True)` blocks media/volume (for Telegram). Anti-cheat games block them too.
+- Timers are saved to `memory/timers.json` (gitignored) and restored when the voice loop starts. Ones that ended while Iris was off are announced if under 6 h old ("finished while I was off, at ten past three"), older ones dropped.
+- When a timer rings it also goes to Telegram (`integrations/notify.py`, plain Bot API, background thread). Needs `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` in `.env`; silently off without them.
+- Tests: `python -m unittest tests.test_skills -v` (no mic/GPU/Ollama needed).
+
 ## Next up
 Stage 1 (model switchboard). See ROADMAP.md.

@@ -12,6 +12,8 @@ import time
 
 import anthropic
 
+import config
+import skills.timers
 from brain import Brain
 from .mic import SILENCE_END, calibrate, record_utterance
 from .stt import load_whisper, transcribe
@@ -41,6 +43,13 @@ class VoiceLoop:
         self.ui.reply_piece(text)
         self.speaker.say(text, interruptible=False)
 
+    def _ring(self, text):
+        """A timer finished (runs on the timer's thread). Beep, then say it, even if she's asleep."""
+        config.log(f"[timer] {text}")
+        skills.timers._beep()
+        self._say(text)
+        self.ui.state("asleep" if self.asleep else "idle")
+
     def set_asleep(self, asleep: bool, announce=True):
         self.asleep = asleep
         if announce:
@@ -58,7 +67,9 @@ class VoiceLoop:
         self.iris.warm_up(voice=True)
         self.ui.log("Calibrating mic - stay quiet for a second...")
         calibrate()
+        skills.timers.on_ring = self._ring
         self._say("Iris online.")
+        skills.timers.restore()                   # timers from before a restart; says any she missed
         self.ui.state("idle")
         self.ui.log('Listening. Say "Iris, ..."')
 

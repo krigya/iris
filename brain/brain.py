@@ -4,6 +4,7 @@ import re
 import anthropic
 
 import config
+import skills
 from tools import get_schemas, run_tool, screen
 from memory import activity, daily
 from memory.file_index import start_background_indexer
@@ -23,7 +24,7 @@ ACTION_TOOLS = {"type_text", "insert_latex", "press_keys", "open_chat", "open_ap
                 "open_file", "game_action", "remember"}
 CLAIMS_ACTION = re.compile(
     r"\b(i'?ve|i have|i)\s+(just\s+|now\s+|already\s+)?(typed|inserted|written|wrote|pasted|opened|pressed|"
-    r"saved|put|entered|added|navigated|sent)\b|\b(typed|inserted|pasted|saved) (it|that|this)\b|"
+    r"saved|put|entered|added|navigated|sent|muted|paused|skipped|turned)\b|\b(typed|inserted|pasted|saved) (it|that|this)\b|"
     r"\b(it'?s|is) (now )?(typed|inserted|open|opened|saved)\b", re.IGNORECASE)
 
 # Words that suggest a request needs the smarter (slower) model.
@@ -94,8 +95,23 @@ class Brain:
         # Ollama: turn Qwen's hidden reasoning off (it added 2-9 s per reply). Not sent to the real Claude API.
         return {"thinking": {"type": "disabled"}} if config.BASE_URL else {}
 
-    def chat_stream(self, user_text: str, force_deep: bool = False, voice: bool = False):
-        """Yield the reply text piece by piece as it's generated (runs tools in between)."""
+    def _skill_reply(self, user_text: str, remote: bool) -> str | None:
+        """Fast path: simple requests (time, timers, volume, media, which model) answered by code, no LLM.
+        The exchange still goes into history so follow-ups work."""
+        reply = skills.handle(user_text, remote=remote)
+        if reply:
+            self.history.append({"role": "user", "content": stamp(user_text)})
+            self.history.append({"role": "assistant", "content": reply})
+            daily.log_turn(user_text, reply)
+            self._trim_history()
+        return reply
+
+    def chat_stream(self, user_text: str, force_deep: bool = False, voice: bool = False, remote: bool = False):
+        """Yield the reply text piece by piece as it's generated (runs tools in between).
+        remote=True for messages from the phone (Telegram): no volume/media keys."""
+        if not force_deep and (reply := self._skill_reply(user_text, remote)):
+            yield reply
+            return
         content = stamp(user_text)
         if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
             yield "Let me take a look.\n"
@@ -175,6 +191,6 @@ class Brain:
                                      "content": (partial + " [interrupted]") if partial else "[interrupted]"})
             raise
 
-    def chat(self, user_text: str, force_deep: bool = False) -> str:
-        text = "".join(self.chat_stream(user_text, force_deep))
+    def chat(self, user_text: str, force_deep: bool = False, remote: bool = False) -> str:
+        text = "".join(self.chat_stream(user_text, force_deep, remote=remote))
         return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
