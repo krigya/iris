@@ -15,7 +15,8 @@ import anthropic
 import config
 import skills.timers
 from brain import Brain
-from .mic import SILENCE_END, calibrate, record_utterance
+from . import intent
+from .mic import SAMPLE_RATE, SILENCE_END, calibrate, record_utterance
 from .stt import load_whisper, transcribe
 from .tts import Speaker
 
@@ -24,10 +25,7 @@ FOLLOW_UP_SECONDS = float(os.getenv("IRIS_FOLLOW_UP", "5"))
 # Whisper sometimes mishears the name - accept common variants.
 WAKE = re.compile(r"\b(?:hey|hi|ok|okay|yo)?[\s,]*\b(iris|irus|iras|irish|eyeris|i ris)\b[\s,.!?]*",
                   re.IGNORECASE)
-SLEEP = re.compile(r"\b(go to sleep|stop listening|sleep mode)\b", re.IGNORECASE)
 WAKE_UP = re.compile(r"\b(wake up|start listening)\b", re.IGNORECASE)
-QUIT = re.compile(r"\b(shut ?down|power (down|off)|turn (yourself )?off|quit|exit|log off|go offline)\b",
-                  re.IGNORECASE)
 
 
 class VoiceLoop:
@@ -35,6 +33,7 @@ class VoiceLoop:
         self.ui = ui
         self.asleep = False
         self.running = True
+        self.last_reply, self.spoke_until = "", 0.0      # to recognise her own voice in the mic
 
     # ---------- helpers ----------
     def _say(self, text):
@@ -42,6 +41,7 @@ class VoiceLoop:
         self.ui.reply_start()
         self.ui.reply_piece(text)
         self.speaker.say(text, interruptible=False)
+        self.last_reply, self.spoke_until = text, time.time()
 
     def _ring(self, text):
         """A timer finished (runs on the timer's thread). Beep, then say it, even if she's asleep."""
@@ -53,7 +53,7 @@ class VoiceLoop:
     def set_asleep(self, asleep: bool, announce=True):
         self.asleep = asleep
         if announce:
-            self._say("Going quiet. Say Iris, wake up, when you need me." if asleep else "I'm back.")
+            self._say("Going quiet. Wake me when you need me." if asleep else "I'm back.")
         self.ui.state("asleep" if asleep else "idle")
 
     # ---------- startup ----------
@@ -68,7 +68,7 @@ class VoiceLoop:
         self.ui.log("Calibrating mic - stay quiet for a second...")
         calibrate()
         skills.timers.on_ring = self._ring
-        self._say("Iris online.")
+        self._say("I'm online.")           # never her own name: the mic would hear it and wake her
         skills.timers.restore()                   # timers from before a restart; says any she missed
         self.ui.state("idle")
         self.ui.log('Listening. Say "Iris, ..."')
@@ -80,15 +80,24 @@ class VoiceLoop:
             self.ui.state("asleep" if self.asleep else ("listening" if follow_up or prefix else "idle"))
             audio = record_utterance(start_timeout=FOLLOW_UP_SECONDS if follow_up and not prefix else None,
                                      prefix=prefix)
-            prefix = None
+            interrupting, prefix = prefix is not None, None
             t_heard = time.time()
             text = transcribe(self.whisper, audio)
             if not text:
                 follow_up = False
                 continue
 
+            gap = 0 if interrupting else t_heard - len(audio) / SAMPLE_RATE - self.spoke_until
+            if intent.is_echo(text, self.last_reply, gap):
+                self.ui.log(f"[ignored] her own voice: {text!r}")
+                continue
+
             # --- is this meant for Iris? ---
             if follow_up:
+                if not self.asleep and not WAKE.search(text) and intent.is_filler(text, self.last_reply):
+                    self.ui.log(f"[ignored] filler: {text!r}")
+                    follow_up = False
+                    continue
                 command = WAKE.sub("", text, count=1).strip(" ,.!?") if WAKE.match(text) else text
             else:
                 m = WAKE.search(text)
@@ -113,11 +122,11 @@ class VoiceLoop:
                 self.ui.heard(command)
                 command = WAKE.sub(" ", command).strip(" ,.!?")
 
-            if QUIT.search(command):
+            if intent.wants_quit(command):
                 self._say("Powering down.")
                 self.running = False
                 break
-            if SLEEP.search(command):
+            if intent.wants_sleep(command):
                 self.set_asleep(True)
                 continue
 
@@ -125,13 +134,14 @@ class VoiceLoop:
             self.ui.state("thinking")
             self.ui.reply_start()
             t_ask = time.time()
-            first_sound, first_token = {}, {}
+            first_sound, first_token, pieces = {}, {}, []
 
             def tokens():
                 gen = self.iris.chat_stream(command, voice=True)
                 try:
                     for piece in gen:
                         first_token.setdefault("t", time.time())
+                        pieces.append(piece)
                         self.ui.reply_piece(piece)
                         yield piece
                 except anthropic.APIError as e:
@@ -147,6 +157,7 @@ class VoiceLoop:
 
             captured = self.speaker.speak_stream(tokens(), on_first_audio=started_talking)
             now = time.time()
+            self.last_reply, self.spoke_until = "".join(pieces), now
             self.ui.log(f"[latency] pause {SILENCE_END:.1f}s | speech-to-text {t_ask - t_heard:.2f}s | "
                         f"brain first word {first_token.get('t', now) - t_ask:.2f}s | "
                         f"she started talking {first_sound.get('t', now) - t_heard + SILENCE_END:.2f}s after you stopped")

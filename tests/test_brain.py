@@ -1,0 +1,242 @@
+"""Model switchboard, routing and trust tests. No GPU, Ollama, network or key presses needed:
+    python -m unittest tests.test_brain -v"""
+import json
+import os
+import unittest
+from unittest import mock
+
+import anthropic
+import httpx2 as httpx          # what the anthropic SDK uses
+
+import brain.brain as bb
+import models
+from brain import ollama
+
+LOCAL = "http://127.0.0.1:11434"
+QWEN = "qwen3-vl:8b-instruct"
+
+
+def sse(blocks, stop="end_turn"):
+    """An Anthropic-style event stream for the given content blocks."""
+    ev = [("message_start", {"message": {"id": "m", "type": "message", "role": "assistant", "content": [],
+                                         "model": "x", "stop_reason": None, "stop_sequence": None,
+                                         "usage": {"input_tokens": 1, "output_tokens": 1}}})]
+    for i, b in enumerate(blocks):
+        if b["type"] == "text":
+            start, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": b["text"]}
+        elif b["type"] == "thinking":
+            start, delta = {"type": "thinking", "thinking": "", "signature": ""}, \
+                           {"type": "signature_delta", "signature": "sig"}
+        else:
+            start, delta = {**b, "input": {}}, {"type": "input_json_delta", "partial_json": json.dumps(b["input"])}
+        ev += [("content_block_start", {"index": i, "content_block": start}),
+               ("content_block_delta", {"index": i, "delta": delta}), ("content_block_stop", {"index": i})]
+    ev += [("message_delta", {"delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 1}}),
+           ("message_stop", {})]
+    return "".join(f"event: {t}\ndata: {json.dumps({'type': t, **d})}\n\n" for t, d in ev)
+
+
+TEXT = lambda t: {"type": "text", "text": t}
+TOOL = lambda name, **kw: {"type": "tool_use", "id": "call_1", "name": name, "input": kw}
+
+
+class Base(unittest.TestCase):
+    """The real Anthropic SDK talking to a fake server, so headers, URLs and bodies are the real ones."""
+    fast, smart, vision, base_url = QWEN, QWEN, QWEN, LOCAL
+    env = {}
+
+    def setUp(self):
+        self.requests, self.replies, self.pasted, self.ran = [], [], [], []
+        real = httpx.Client.send
+
+        def send(client, req, **kw):
+            body = json.loads(req.content)
+            self.requests.append((req, body))
+            reply = self.replies.pop(0) if self.replies else sse([TEXT("Okay.")])
+            if isinstance(reply, int):
+                return httpx.Response(reply, json={"type": "error", "error": {"type": "e", "message": "no"}}, request=req)
+            if body.get("stream"):
+                return httpx.Response(200, text=reply, headers={"content-type": "text/event-stream"}, request=req)
+            return httpx.Response(200, json=reply, request=req)
+
+        env = {"CLAUDE_API_KEY": "", "OPENROUTER_API_KEY": "", "ANTHROPIC_API_KEY": "ollama",
+               "ANTHROPIC_BASE_URL": LOCAL, "OLLAMA_HOST_URL": "", "IRIS_OPENROUTER_DATA": "deny", **self.env}
+
+        def tool(name, args):
+            self.ran.append(name)
+            return "Saved."
+        for p in [mock.patch.dict(os.environ, env), mock.patch.object(httpx.Client, "send", send),
+                  mock.patch("config.BASE_URL", self.base_url), mock.patch("config.API_KEY", "ollama"),
+                  mock.patch("config.FAST_MODEL", self.fast), mock.patch("config.SMART_MODEL", self.smart),
+                  mock.patch("config.VISION_MODEL", self.vision), mock.patch("config.log"),
+                  mock.patch.object(bb, "start_background_indexer"), mock.patch.object(bb.activity, "start_tracker"),
+                  mock.patch.object(bb.daily, "start_diary_writer"), mock.patch.object(bb.daily, "log_turn"),
+                  mock.patch.object(bb, "stamp", lambda t: t), mock.patch.object(bb, "run_tool", tool),
+                  mock.patch.object(bb.screen, "capture", lambda: ("Window", "aW1n")),
+                  mock.patch("memory.activity.current", lambda: "Notepad: essay"),
+                  mock.patch("tools.hands.paste_text", lambda t: self.pasted.append(t) or "Typed 5 characters into Notepad."),
+                  mock.patch("time.sleep")]:
+            p.start()
+            self.addCleanup(p.stop)
+        models._clients.clear()
+        models._warned.clear()
+        self.addCleanup(models._clients.clear)
+        self.brain = bb.Brain()
+
+    def sent(self, i=-1):
+        return self.requests[i][1]
+
+
+class AllLocal(Base):
+    """The current .env: everything on Ollama, exactly as before the switchboard."""
+
+    def test_unchanged(self):
+        self.assertEqual(self.brain.chat("tell me a joke"), "Okay.")
+        req, body = self.requests[0]
+        self.assertEqual(str(req.url), LOCAL + "/v1/messages")
+        self.assertEqual(body["model"], QWEN)
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertEqual(body["max_tokens"], 1024)
+        self.assertTrue(body["system"].endswith("/no_think"))
+
+    def test_no_filler_when_smart_is_the_same_model(self):
+        self.assertEqual("".join(self.brain.chat_stream("explain entropy", voice=True)), "Okay.")
+
+    def test_unloads_every_local_model_once(self):
+        self.assertEqual(ollama._local_models(), [QWEN])
+        self.assertEqual(ollama._ollama_host(), LOCAL)
+
+    def test_interrupted_before_a_tool_ran(self):
+        self.replies = [sse([TEXT("Let me check."), TOOL("find_files", query="x")], "tool_use")]
+        gen = self.brain.chat_stream("find x")
+        next(gen), next(gen)                       # the sentence, then the pause before the tool
+        gen.close()
+        self.assertEqual(self.brain.history[-1], {"role": "assistant", "content": "Let me check. [interrupted]"})
+        self.assertEqual(self.ran, [])
+
+
+class ClaudeSmart(Base):
+    smart, env = "claude/claude-sonnet-5-6", {"CLAUDE_API_KEY": "sk-ant-test"}
+
+    def test_routing(self):
+        self.brain.chat("tell me a joke")
+        self.assertEqual(self.requests[0][0].url.host, "127.0.0.1")
+        out = "".join(self.brain.chat_stream("explain entropy", voice=True))
+        self.assertTrue(out.startswith("Give me a moment.\n"))
+        req, body = self.requests[1]
+        self.assertEqual(str(req.url), "https://api.anthropic.com/v1/messages")
+        self.assertIn("sk-ant-test", (req.headers.get("x-api-key") or "") + req.headers.get("authorization", ""))
+        self.assertNotIn("thinking", body)          # Sonnet 5.6 rejects "disabled"
+        self.assertGreater(body["max_tokens"], 4000)
+        self.assertNotIn("/no_think", body["system"])
+
+    def test_deep_words_are_whole_words(self):
+        for t in ["what's the postcode for UCL", "which planet is closest", "is it approved"]:
+            self.assertEqual(self.brain.pick_slot(t).name, "fast", t)
+        for t in ["derive the Rydberg formula", "summarise my notes", "think hard about it", "use the smart model"]:
+            self.assertEqual(self.brain.pick_slot(t).name, "smart", t)
+
+    def test_falls_back_to_fast(self):
+        self.replies = [401, sse([TEXT("Local answer.")])]
+        self.assertEqual(self.brain.chat("explain entropy"), "Local answer.")
+        self.assertEqual(self.requests[-1][0].url.host, "127.0.0.1")
+
+    def test_screenshots_never_leave_the_vision_model(self):
+        self.brain.chat("explain what's on my screen")
+        self.assertEqual(self.requests[0][0].url.host, "127.0.0.1")
+        self.assertIn("aW1n", json.dumps(self.sent()))
+        self.brain.chat("explain that again in detail")
+        self.assertEqual(self.requests[1][0].url.host, "api.anthropic.com")
+        self.assertNotIn("aW1n", json.dumps(self.sent()))
+
+    def test_thinking_kept_within_a_turn_and_dropped_after(self):
+        self.replies = [sse([{"type": "thinking"}, TOOL("remember", note="x")], "tool_use"), sse([TEXT("Noted.")])]
+        self.brain.chat("explain entropy")
+        self.assertIn('"thinking"', json.dumps(self.sent()["messages"]))
+        self.assertEqual(self.sent(0)["system"], self.sent(1)["system"])
+        self.brain.chat("explain it again")
+        self.assertNotIn('"thinking"', json.dumps(self.sent()["messages"]))
+
+    def test_unloads_only_local(self):
+        self.assertEqual(ollama._local_models(), [QWEN])
+
+
+class OpenRouterSmart(Base):
+    smart, env = "openrouter/nvidia/some-model", {"OPENROUTER_API_KEY": "or-test"}
+
+    def test_request(self):
+        self.brain.chat("explain entropy")
+        req, body = self.requests[0]
+        self.assertEqual(str(req.url), "https://openrouter.ai/api/v1/messages")
+        self.assertEqual(req.headers["authorization"], "Bearer or-test")
+        self.assertNotIn("x-api-key", req.headers)
+        self.assertEqual(body["model"], "nvidia/some-model")
+        self.assertEqual(body["provider"], {"data_collection": "deny"})
+
+
+class MissingKey(Base):
+    smart = "claude/claude-sonnet-5-6"
+
+    def test_uses_fast(self):
+        self.brain.chat("explain entropy")
+        self.assertEqual(self.requests[0][0].url.host, "127.0.0.1")
+
+
+class Typing(Base):
+    REPLY = {"id": "m", "type": "message", "role": "assistant", "model": "x", "content": [TEXT("Hello")],
+             "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    def test_intent(self):
+        for t in ["write a paragraph about stars in my document", "type hello in here", "Iris, type that",
+                  "can you insert the quadratic formula", "paste it into notepad"]:
+            self.assertTrue(bb.wants_typing(t), t)
+        for t in ["how do I write a loop in Python", "what should I put in my report", "tell me a joke",
+                  "put it in my calendar", "I put it in the drawer"]:
+            self.assertFalse(bb.wants_typing(t), t)
+
+    def test_pastes(self):
+        self.replies = [self.REPLY]
+        self.assertIn("Done, it's in Notepad.", self.brain.chat("type hello in here"))
+        self.assertEqual(self.pasted, ["Hello"])
+
+    def test_failed_paste_is_not_done(self):
+        self.replies = [self.REPLY]
+        with mock.patch("tools.hands.paste_text", lambda t: "Didn't type: the active window is the terminal."):
+            reply = self.brain.chat("type hello in here")
+        self.assertNotIn("Done", reply)
+        self.assertIn("Didn't type", self.brain.history[-1]["content"])
+
+    def test_never_from_the_phone(self):
+        self.assertIn("can't type", self.brain.chat("type hello in here", remote=True))
+        self.replies = [sse([TOOL("press_keys", keys="ctrl+s")], "tool_use"), sse([TEXT("I can't from there.")])]
+        self.brain.chat("save the document", remote=True)
+        self.assertEqual((self.pasted, self.ran), ([], []))
+
+
+class Honesty(Base):
+    """Things she really said on 28 Nov and 16 Dec without doing anything."""
+
+    def test_claims(self):
+        for ask, reply in [("can we turn it down", "Turning the volume down to 50 percent."),
+                           ("turn it down", "Volume set to 50%."), ("make things calmer", "I\u2019ve dimmed the screen brightness."),
+                           ("type that", "I\u2019ve typed it in the chat."),
+                           ("type that", "Got it.  \n*Lowkey.*  \nTyped. Let me know."),
+                           ("open YouTube", "YouTube\u2019s open in Chrome, sir.")]:
+            self.assertTrue(bb.claims_action(reply, ask), reply)
+        for ask, reply in [("what's on Monday", "You have three lectures on Monday."),
+                           ("what am I using", "Chrome\u2019s open, with Discord behind it."),
+                           ("what's a comet", "A comet is a ball of ice and dust.")]:
+            self.assertFalse(bb.claims_action(reply, ask), reply)
+
+    def test_owns_up_if_the_retry_lies_too(self):
+        self.replies = [sse([TEXT("Volume set to 50%.")]), sse([TEXT("I\u2019ve turned it down.")])]
+        self.assertTrue(self.brain.chat("make things calmer").endswith("I haven't done that. Nothing happened."))
+        self.assertEqual(len(self.requests), 2)
+
+    def test_retry_that_admits_it_is_left_alone(self):
+        self.replies = [sse([TEXT("Volume set to 50%.")]), sse([TEXT("I can't do that yet.")])]
+        self.assertTrue(self.brain.chat("make things calmer").endswith("I can't do that yet."))
+
+
+if __name__ == "__main__":
+    unittest.main()

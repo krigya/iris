@@ -4,6 +4,7 @@ import re
 import anthropic
 
 import config
+import models
 import skills
 from tools import get_schemas, run_tool, screen
 from memory import activity, daily
@@ -24,33 +25,96 @@ ACTION_TOOLS = {"type_text", "insert_latex", "press_keys", "open_chat", "open_ap
                 "open_file", "game_action", "remember"}
 CLAIMS_ACTION = re.compile(
     r"\b(i'?ve|i have|i)\s+(just\s+|now\s+|already\s+)?(typed|inserted|written|wrote|pasted|opened|pressed|"
-    r"saved|put|entered|added|navigated|sent|muted|paused|skipped|turned)\b|\b(typed|inserted|pasted|saved) (it|that|this)\b|"
-    r"\b(it'?s|is) (now )?(typed|inserted|open|opened|saved)\b", re.IGNORECASE)
+    r"saved|put|entered|added|navigated|sent|muted|paused|skipped|turned|"
+    r"dimmed|lowered|raised|closed|changed|adjusted|set|locked|started|cancelled|switched|moved|deleted)\b|\b(typed|inserted|pasted|saved) (it|that|this)\b|"
+    r"\b(it'?s|is) (now )?(typed|inserted|open|opened|saved)\b|"
+    r"(?:^|[.!?]\s*|\bi'?m (?:now )?|\bi am )(turning|setting|muting|pausing|pasting|typing|inserting|opening|locking) "
+    r"(it|that|this|the|your|volume|down|up)\b|"
+    r"\b(volume|timer|alarm|reminder|sound)('s| is| has been)? (now )?(set|muted|turned|cancelled)\b|"
+    r"(?:^|[.!?*]\s*)(typed|pasted|inserted)\b", re.IGNORECASE)
+ASKED_TO_OPEN = re.compile(r"\b(open|launch|start|load)\b", re.IGNORECASE)
 
-# Words that suggest a request needs the smarter (slower) model.
-_DEEP_HINTS = (
-    "explain", "plan", "analyse", "analyze", "code", "write", "derive",
-    "compare", "debug", "summarise", "summarize", "prove", "strategy",
-)
+
+def claims_action(reply: str, request: str) -> bool:
+    """Does the reply say something was done? "Chrome's open" only counts if he asked for it to be opened."""
+    reply = reply.replace("’", "'")                 # Qwen writes curly apostrophes
+    return bool(CLAIMS_ACTION.search(reply) or
+                (ASKED_TO_OPEN.search(request) and re.search(r"\w's (now )?(open|up and running)\b", reply)))
+
+
+# Hands: never from the phone, he can't see where the keys would land.
+HANDS = {"type_text", "insert_latex", "press_keys", "game_action", "open_chat"}
+
+# "type / write / put / paste ... into ..." -> Iris's code writes and pastes it (the 8B model can't reliably
+# pass long text to a tool, so this doesn't depend on it choosing to).
+TYPE_INTENT = re.compile(
+    r"\b(type|write|paste|put|jot|insert)\b[^.?!]{0,80}?\b(in|into|out|down|there|here|onto)\b|"
+    r"\b(type|write|paste|insert) (it|that|this|them|those)\b|^insert\b", re.IGNORECASE)
+# ...but not questions ("how do I write a loop in Python?") or things that aren't his document
+NOT_TYPING = re.compile(
+    r"^(what|how|why|when|where|who|which|should|do|does|did|is|are|am|was|were|have|has|if|i|remind|remember)\b|"
+    r"\b(calendar|reminders?|your memory)\b", re.IGNORECASE)
+WRITE_INSTRUCTIONS = (
+    "You are now writing text that Iris's code will PASTE straight into the document Agastya is working in "
+    "({where}). Output ONLY the exact text to insert - no preamble, no 'here is', no quotes around it, no "
+    "sign-off. If he asked for something you said earlier, write that. If it's maths and he's in a LaTeX editor "
+    "(Overleaf, a .tex file) write LaTeX; in Notepad or Word write plain text with simple maths like x^2 and "
+    "sqrt(); in a code editor write code. His request: {request}")
+
+# Requests worth the smarter (slower) model. Whole words only: "postcode" isn't "code".
+DEEP = re.compile(
+    r"\b(explain|analy[sz]e|derive|derivation|compare|debug|summari[sz]e|prove|proof|strategy|code|essay|"
+    r"step by step|plan (a|an|my|the|out|for|me)|write (me |us )?(a|an|the|some|my)|"
+    r"think (hard|harder|carefully)|(smart|smarter|big|bigger|better) (model|brain))\b", re.IGNORECASE)
+
+
+def wants_typing(text: str) -> bool:
+    t = skills.normalise(text)                      # without "Hey, can you please ..."
+    return bool(TYPE_INTENT.search(t)) and not NOT_TYPING.search(t)
+
+
+def _plain(blocks: list) -> list[dict]:
+    """A finished assistant turn as plain text and tool calls. Drops thinking (it's tied to the model and exact
+    prompt that produced it) and empty text (Ollama sends it, Claude rejects it)."""
+    out = []
+    for b in blocks:
+        b = b if isinstance(b, dict) else b.model_dump()
+        if b["type"] == "text" and b["text"].strip():
+            out.append({"type": "text", "text": b["text"]})
+        elif b["type"] == "tool_use":
+            out.append({k: b[k] for k in ("type", "id", "name", "input")})
+    return out or [{"type": "text", "text": "[no reply]"}]
 
 
 class Brain:
     def __init__(self):
-        if not config.API_KEY:
-            raise RuntimeError("ANTHROPIC_API_KEY missing - copy .env.example to .env and add your key.")
-        self.client = anthropic.Anthropic(api_key=config.API_KEY, base_url=config.BASE_URL)
+        fast = models.slot("fast")
+        if not fast.api_key:
+            raise RuntimeError(f"No API key for the fast model ({fast.provider}) - see .env.example.")
+        config.log(f"[models] {models.summary()}")
         self.history: list[dict] = []
         self._warned = False
         start_background_indexer()
         activity.start_tracker()
-        daily.start_diary_writer(self.client, config.FAST_MODEL, self._no_think())
+        daily.start_diary_writer(fast)
 
     # ---------- routing ----------
-    def pick_model(self, text: str, force_deep: bool = False) -> str:
-        t = text.lower()
-        if force_deep or len(t) > 300 or any(w in t for w in _DEEP_HINTS):
-            return config.SMART_MODEL
-        return config.FAST_MODEL
+    def pick_slot(self, text: str, force_deep: bool = False) -> models.Slot:
+        if screen.SCREEN_INTENT.search(text):               # screenshots only go to the vision model
+            return models.slot("vision")
+        if force_deep or len(text) > 300 or DEEP.search(text):
+            return models.slot("smart")
+        return models.slot("fast")
+
+    @staticmethod
+    def _backup(slot: models.Slot, error: Exception) -> models.Slot | None:
+        """The fast model, if a different one just failed (offline, bad key, out of credit...)."""
+        fast = models.slot("fast")
+        if slot.same_model(fast) or (slot.name == "vision" and not models.sees_images(fast)):
+            return None
+        config.log(f"[models] {slot.provider}/{slot.model} failed ({type(error).__name__}: {str(error)[:200]}); "
+                   f"using {fast.model}")
+        return fast
 
     # ---------- memory ----------
     def _trim_history(self):
@@ -70,30 +134,77 @@ class Brain:
                 msg["content"] = [b if b.get("type") != "image" else {"type": "text", "text": "[older screenshot removed]"}
                                   for b in msg["content"]]
 
+    def _messages(self, slot: models.Slot) -> list[dict]:
+        """The history as this model may see it: no screenshots unless it's the vision model."""
+        if models.sees_images(slot):
+            return self.history
+        return [{**m, "content": [b if b.get("type") != "image" else {"type": "text", "text": "[screenshot not shown]"}
+                                  for b in m["content"]]}
+                if m["role"] == "user" and isinstance(m["content"], list) else m for m in self.history]
+
+    def _tidy_last_turn(self):
+        for m in self.history:
+            if m["role"] == "assistant" and isinstance(m["content"], list):
+                m["content"] = _plain(m["content"])
+
     def reset(self):
         self.history.clear()
 
     # ---------- main entry ----------
-    def _system(self, voice: bool = False) -> str:
+    def _system(self, slot: models.Slot, voice: bool = False) -> str:
         prompt = build_system_prompt()
         if voice:
             prompt += VOICE_RULES
-        if config.BASE_URL:              # local Qwen: skip hidden reasoning, it adds seconds of delay
+        if slot.local:                   # local Qwen: skip hidden reasoning, it adds seconds of delay
             prompt += "\n/no_think"
         return prompt
 
     def warm_up(self, voice: bool = False):
         """Load the model AND pre-read Iris's instructions now, so the first real reply is fast."""
+        fast = models.slot("fast")
+        if not fast.local:
+            return
         try:
-            self.client.messages.create(model=config.FAST_MODEL, max_tokens=1, **self._no_think(),
-                                        system=self._system(voice), tools=get_schemas(),
+            fast.client.messages.create(**{**fast.params(), "max_tokens": 1},
+                                        system=self._system(fast, voice), tools=get_schemas(),
                                         messages=[{"role": "user", "content": stamp("hi")}])
         except Exception as e:
             print(f"[brain] warm-up failed: {e}")
 
-    def _no_think(self) -> dict:
-        # Ollama: turn Qwen's hidden reasoning off (it added 2-9 s per reply). Not sent to the real Claude API.
-        return {"thinking": {"type": "disabled"}} if config.BASE_URL else {}
+    def _write_and_type(self, user_text: str, content, slot: models.Slot) -> str:
+        """Generate the text to insert (no tools, no chat), paste it at his cursor, and say it's done."""
+        from memory.activity import current
+        from tools.hands import paste_text
+        where = current() or "his current window"
+        request = WRITE_INSTRUCTIONS.format(where=where, request=user_text)
+        if isinstance(content, list):          # screenshot attached
+            msg = content[:-1] + [{"type": "text", "text": content[-1]["text"] + "\n\n" + request}]
+        else:
+            msg = f"{content}\n\n{request}"
+
+        def write(s):
+            p = s.params()
+            p["max_tokens"] = max(p["max_tokens"], 2000)
+            return s.client.messages.create(**p, system=build_system_prompt(),
+                                            messages=self._messages(s) + [{"role": "user", "content": msg}])
+        try:
+            resp = write(slot)
+        except anthropic.APIError as e:
+            if not (backup := self._backup(slot, e)):
+                raise
+            resp = write(backup)
+        text = "".join(b.text for b in resp.content if b.type == "text")
+        text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+        if not text or resp.stop_reason == "refusal":
+            return "I couldn't work out what to write there. Could you say it differently?"
+        result = paste_text(text)
+        config.log(f"[tool] write_and_type -> {result} | {text[:100]!r}")
+        done = result.startswith("Typed")
+        self.history.append({"role": "user", "content": content})
+        self.history.append({"role": "assistant", "content":
+                             f"[Typed this into {where}]\n{text}" if done else f"[{result}]\n{text}"})
+        self._trim_history()
+        return f"Done, it's in {where.split(':')[0]}." if done else result
 
     def _skill_reply(self, user_text: str, remote: bool) -> str | None:
         """Fast path: simple requests (time, timers, volume, media, which model) answered by code, no LLM.
@@ -108,53 +219,76 @@ class Brain:
 
     def chat_stream(self, user_text: str, force_deep: bool = False, voice: bool = False, remote: bool = False):
         """Yield the reply text piece by piece as it's generated (runs tools in between).
-        remote=True for messages from the phone (Telegram): no volume/media keys."""
+        remote=True for messages from the phone (Telegram): no volume/media keys, no typing."""
         if not force_deep and (reply := self._skill_reply(user_text, remote)):
             yield reply
             return
+        typing = wants_typing(user_text)
+        if typing and remote:
+            yield "I can't type on your PC from your phone."
+            return
+        self._tidy_last_turn()
+        slot = self.pick_slot(user_text, force_deep)
         content = stamp(user_text)
         if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
             yield "Let me take a look.\n"
             print("\n[tool] screenshot (automatic)")
-            if screen.brain_sees_images():
-                # brain can see: give it the actual screenshot, not a description of it
-                self._drop_old_screenshots()
-                title, image = screen.capture()
-                content = [
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
-                    {"type": "text", "text": f"{content}\n\n(Attached: a screenshot of his screen right now. "
-                                             f"Active window: '{title}'. Read it carefully, including tables, "
-                                             f"numbers, exponents and equations, and answer from it.)"},
-                ]
-            else:
-                seen = run_tool("look_at_screen", {"question": user_text})
-                content += f"\n\n<screen>\n{seen}\n</screen>\n(You just looked at his screen; answer from this.)"
+            # the vision model answers directly from the screenshot, not from a description of it
+            self._drop_old_screenshots()
+            title, image = screen.capture()
+            content = [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
+                {"type": "text", "text": f"{content}\n\n(Attached: a screenshot of his screen right now. "
+                                         f"Active window: '{title}'. Read it carefully, including tables, "
+                                         f"numbers, exponents and equations, and answer from it.)"},
+            ]
+        if typing:                                          # he wants text typed into his document
+            if isinstance(content, str):
+                yield "On it.\n"
+                slot = models.slot("smart")
+            reply = self._write_and_type(user_text, content, slot)
+            daily.log_turn(user_text, reply)
+            yield reply
+            return
+
+        if voice and slot.name == "smart" and not slot.same_model(models.slot("fast")):
+            yield "Give me a moment.\n"                    # bigger, slower model: don't leave him in silence
         self.history.append({"role": "user", "content": content})
-        model = self.pick_model(user_text, force_deep)
-        said, tools_used, checked = [], set(), False
+        system = self._system(slot, voice)                  # fixed for the whole turn, even if a tool edits the notes
+        said, tools_used, checked, mark = [], set(), False, 0
         try:
             for _ in range(config.MAX_TOOL_ROUNDS):
-                with self.client.messages.stream(
-                    model=model,
-                    max_tokens=config.MAX_TOKENS,
-                    system=self._system(voice),
-                    tools=get_schemas(),
-                    messages=self.history,
-                    **self._no_think(),
-                ) as stream:
-                    for text in stream.text_stream:
-                        said.append(text)
-                        yield text
-                    final = stream.get_final_message()
+                while True:
+                    before = len(said)
+                    try:
+                        with slot.client.messages.stream(**slot.params(), system=system, tools=get_schemas(),
+                                                         messages=self._messages(slot)) as stream:
+                            for text in stream.text_stream:
+                                said.append(text)
+                                yield text
+                            final = stream.get_final_message()
+                        break
+                    except anthropic.APIError as e:
+                        # only if she hasn't started this sentence: he shouldn't hear the answer twice
+                        if len(said) > before or not (backup := self._backup(slot, e)):
+                            raise
+                        slot, system = backup, self._system(backup, voice)
+                        self._tidy_last_turn()
                 self.history.append({"role": "assistant", "content": final.content})
-                if any(b.type == "thinking" for b in final.content) and not self._warned:
+                if slot.thinking_off and any(b.type == "thinking" for b in final.content) and not self._warned:
                     print("\n[brain] warning: the model is still 'thinking' before answering - this is slow")
                     self._warned = True
 
                 if final.stop_reason != "tool_use":
                     # lie detector: she claimed she did something, but no action tool ran this turn
-                    if not checked and not (tools_used & ACTION_TOOLS) and CLAIMS_ACTION.search("".join(said)):
-                        checked = True
+                    lied = not (tools_used & ACTION_TOOLS) and claims_action("".join(said[mark:]), user_text)
+                    if lied and checked:                # told to use a tool and still only claimed it: own up
+                        config.log("[check] still claimed it after the retry; corrected out loud")
+                        said.append(" Actually, no, I haven't done that. Nothing happened.")
+                        self.history[-1]["content"] = "".join(said).strip()
+                        yield said[-1]
+                    elif lied:
+                        checked, mark = True, len(said)
                         config.log(f"[check] claimed an action without a tool: {''.join(said)[:120]!r}")
                         self.history.append({"role": "user", "content": (
                             "(Automatic check from Iris's code, not from Agastya: you said you did something, "
@@ -177,7 +311,9 @@ class Brain:
                         results.append({
                             "type": "tool_result",
                             "tool_use_id": block.id,
-                            "content": run_tool(block.name, block.input),
+                            "content": ("Refused: you can't use the keyboard on his PC when he's texting from his "
+                                        "phone. Tell him so." if remote and block.name in HANDS
+                                        else run_tool(block.name, block.input)),
                         })
                 self.history.append({"role": "user", "content": results})
 
@@ -185,6 +321,10 @@ class Brain:
         except GeneratorExit:
             # Interrupted mid-reply: record what she managed to say so history stays valid.
             daily.log_turn(user_text, "".join(said).strip() + " [interrupted]")
+            last = self.history[-1]
+            if last["role"] == "assistant" and isinstance(last["content"], list) and any(
+                    b["type"] == "tool_use" for b in _plain(last["content"])):
+                self.history.pop()                 # a tool call that never ran: hosted APIs reject it unanswered
             if self.history[-1]["role"] == "user":
                 partial = "".join(said).strip()
                 self.history.append({"role": "assistant",

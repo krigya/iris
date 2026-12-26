@@ -14,6 +14,50 @@ from integrations import notify
 from skills import clock, media, timers
 
 
+class FakeAudio:
+    """Stands in for pycaw: a master level, a mute flag and per-app levels."""
+    def __init__(self, ok=True, level=40, muted=False, apps=None):
+        self.ok, self.lvl, self.mute, self.apps, self.app_muted = ok, level, muted, dict(apps or {}), {}
+
+    def available(self, wait=None): return self.ok
+    def level(self): return self.lvl
+    def set_level(self, n): self.lvl = max(0, min(100, n))
+    def muted(self): return self.mute
+    def set_mute(self, on): self.mute = on
+    def app_level(self, app): return self.apps.get(app)
+
+    def set_app_level(self, app, n):
+        if app not in self.apps:
+            return False
+        self.apps[app] = n
+        return True
+
+    def set_app_mute(self, app, on):
+        if app not in self.apps:
+            return False
+        self.app_muted[app] = on
+        return True
+
+
+class FakePlayer:
+    """Stands in for Windows' media controls."""
+    def __init__(self, ok=True, info=None):
+        self.ok, self.now, self.calls = ok, info, []
+
+    def available(self, wait=None): return self.ok
+    def info(self): return dict(self.now) if self.now else None
+
+    def play(self):
+        self.calls.append("play")
+        self.now["playing"] = True
+        return True
+
+    def pause(self):
+        self.calls.append("pause")
+        self.now["playing"] = False
+        return True
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.pressed = []
@@ -27,7 +71,11 @@ class Base(unittest.TestCase):
         p5 = mock.patch.object(timers, "STORE", Path(self.tmp.name) / "timers.json")   # never the real file
         p6 = mock.patch.object(timers, "notify_phone", self.phone.append)              # never the real bot
         p7 = mock.patch.object(timers, "_loaded", True)
-        for p in (p1, p2, p3, p4, p5, p6, p7):
+        self.audio, self.player, self.locked = FakeAudio(ok=False), FakePlayer(ok=False), []
+        p8 = mock.patch.object(media, "audio", self.audio)               # no pycaw: the media-key fallback
+        p9 = mock.patch.object(media, "player", self.player)             # no WinRT media controls
+        p10 = mock.patch.object(media, "_lock", lambda: self.locked.append(1) or True)
+        for p in (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10):
             p.start()
             self.addCleanup(p.stop)
         for tid, _ in timers.running():
@@ -41,7 +89,8 @@ class Routing(Base):
                      "back", "play despacito on spotify", "explain the volume of a sphere", "turn left",
                      "what day is my exam", "how are you", "more", "again", "set a timer",
                      "remind me in 10 minutes to call mum", "what are you", "time to go",
-                     "next", "write an essay about time"]:
+                     "next", "write an essay about time", "lock in", "what's on",
+                     "turn it up to eleven out of ten", "play despacito"]:
             self.assertIsNone(skills.handle(text), text)
         self.assertEqual(self.pressed, [])
 
@@ -222,6 +271,152 @@ class Media(Base):
         self.assertIn("phone", skills.handle("turn the volume up", remote=True))
         self.assertEqual(self.pressed, [])
         self.assertTrue(skills.handle("what time is it", remote=True).startswith("It's"))
+
+
+class ExactVolume(Base):
+    """With pycaw: real levels, explicit mute, per-app volume. No key presses at all."""
+    def setUp(self):
+        super().setUp()
+        self.audio.ok = True
+        self.audio.apps = {"spotify": 80}
+
+    def test_steps(self):
+        self.assertEqual(skills.handle("turn the volume up"), "Turned it up to 50 percent.")
+        self.assertEqual(skills.handle("a bit more"), "Turned it up to 54 percent.")
+        self.assertEqual(skills.handle("more"), "Turned it up to 60 percent.")
+        self.assertEqual(skills.handle("turn it down a lot"), "Turned it down to 40 percent.")
+        self.assertEqual(skills.handle("quieter"), "Turned it down to 30 percent.")
+        self.audio.lvl = 100
+        self.assertEqual(skills.handle("louder"), "It's already at full volume.")
+        self.assertEqual(self.pressed, [])
+
+    def test_up_unmutes(self):
+        self.audio.mute = True
+        self.assertEqual(skills.handle("volume up"), "Turned it up to 50 percent.")
+        self.assertFalse(self.audio.mute)
+
+    def test_set(self):
+        cases = {"set the volume to 30": 30, "volume 75": 75, "volume to thirty five": 35, "volume at 5%": 5,
+                 "max volume": 100, "turn it all the way up": 100, "half volume": 50, "set volume to max": 100,
+                 "put the volume on full blast": 100, "volume to a hundred percent": 100, "volume zero": 0,
+                 "set it to sixty": 60, "turn down the volume to about 50": 50, "turn the volume up to like 80": 80,
+                 "bring the volume down to 20 or so": 20}
+        for text, n in cases.items():
+            self.assertEqual(skills.handle(text), f"Volume's at {n} percent.", text)
+            self.assertEqual(self.audio.lvl, n, text)
+        self.assertIsNone(skills.handle("set the volume to 300"))
+        self.assertEqual(self.pressed, [])
+
+    def test_query(self):
+        self.assertEqual(skills.handle("what's the volume"), "It's at 40 percent.")
+        self.assertEqual(skills.handle("how loud is it"), "It's at 40 percent.")
+        self.assertEqual(skills.handle("Can you tell me what the volume is?"), "It's at 40 percent.")
+        self.audio.mute = True
+        self.assertEqual(skills.handle("what is the volume at"), "It's muted. Underneath it's at 40 percent.")
+        self.assertEqual(skills.handle("is it muted"), "Yes, it's muted. Underneath it's at 40 percent.")
+        self.assertIsNone(skills.handle("what's the volume of a sphere"))
+
+    def test_query_allowed_in_game_and_from_phone(self):
+        with mock.patch.object(media, "_front_app", return_value="Valorant"):
+            self.assertEqual(skills.handle("what's the volume"), "It's at 40 percent.")
+        self.assertEqual(skills.handle("what's the volume", remote=True), "It's at 40 percent.")
+
+    def test_mute_is_explicit(self):
+        self.assertEqual(skills.handle("unmute"), "It's not muted.")
+        self.assertEqual(skills.handle("mute"), "Muted.")
+        self.assertEqual(skills.handle("mute the sound"), "It's already muted.")
+        self.assertTrue(self.audio.mute)
+        self.assertEqual(skills.handle("sound on"), "Unmuted.")
+        self.assertFalse(self.audio.mute)
+        self.assertEqual(skills.handle("turn the sound off"), "Muted.")
+
+    def test_per_app(self):
+        self.assertEqual(skills.handle("turn spotify down"), "Turned Spotify down to 70 percent.")
+        self.assertEqual(skills.handle("a bit more"), "Turned Spotify down to 66 percent.")    # same app
+        self.assertEqual(skills.handle("spotify louder"), "Turned Spotify up to 76 percent.")
+        self.assertEqual(skills.handle("make spotify a bit quieter"), "Turned Spotify down to 72 percent.")
+        self.assertEqual(skills.handle("set spotify to 20"), "Spotify's at 20 percent.")
+        self.assertEqual(skills.handle("spotify volume 50"), "Spotify's at 50 percent.")
+        self.assertEqual(skills.handle("Can you turn down Spotify to like 30?"), "Spotify's at 30 percent.")
+        self.assertEqual(skills.handle("turn chrome down to 50"), "Chrome isn't playing any sound right now.")
+        self.assertEqual(skills.handle("mute spotify"), "Muted Spotify.")
+        self.assertEqual(skills.handle("turn discord down"), "Discord isn't playing any sound right now.")
+        self.assertEqual(skills.handle("mute discord"), "Discord isn't playing any sound right now.")
+        self.assertEqual(self.audio.lvl, 40)                        # master never touched
+        self.assertEqual(self.pressed, [])
+
+    def test_blocked(self):
+        self.assertIn("phone", skills.handle("set the volume to 10", remote=True))
+        self.assertIn("phone", skills.handle("mute spotify", remote=True))
+        with mock.patch.object(media, "_front_app", return_value="Valorant"):
+            self.assertIn("anti-cheat", skills.handle("turn spotify up"))
+            self.assertIn("anti-cheat", skills.handle("mute"))
+        self.assertEqual((self.audio.lvl, self.audio.mute, self.audio.apps), (40, False, {"spotify": 80}))
+
+
+class Playback(Base):
+    """With Windows' media controls: exact play/pause and "what's playing"."""
+    def setUp(self):
+        super().setUp()
+        self.player.ok = True
+        self.player.now = {"app": "Spotify", "title": "Clair de Lune", "artist": "Debussy", "playing": True}
+
+    def test_pause_never_resumes(self):
+        self.assertEqual(skills.handle("pause"), "Paused.")
+        self.assertEqual(skills.handle("pause the music"), "It's already paused.")
+        self.assertEqual(skills.handle("play"), "Playing.")
+        self.assertEqual(skills.handle("resume"), "It's already playing.")
+        self.assertEqual(self.player.calls, ["pause", "play"])
+        self.assertEqual(self.pressed, [])
+
+    def test_toggle_and_nothing_playing_use_the_key(self):
+        self.assertEqual(skills.handle("play pause"), "Playing.")
+        self.player.now = None
+        self.assertEqual(skills.handle("pause"), "Paused.")
+        self.assertEqual(self.pressed, [(media.PLAY_PAUSE, 1)] * 2)
+
+    def test_now_playing(self):
+        for t in ["what's playing", "what song is this", "what am i listening to", "who sings this",
+                  "what is this song called", "what's this song"]:
+            self.assertEqual(skills.handle(t), "Clair de Lune by Debussy on Spotify.", t)
+        self.player.now.update(playing=False, artist="", app="")
+        self.assertEqual(skills.handle("what's playing"), "Paused on Clair de Lune.")
+        self.player.now = None
+        self.assertEqual(skills.handle("what's playing"), "Nothing's playing right now.")
+        self.player.ok = False
+        self.assertIn("can't see", skills.handle("what's playing"))
+
+    def test_now_playing_allowed_in_game_and_from_phone(self):
+        with mock.patch.object(media, "_front_app", return_value="Valorant"):
+            self.assertIn("Clair de Lune", skills.handle("what's playing"))
+        self.assertIn("Clair de Lune", skills.handle("what song is this", remote=True))
+        self.assertIn("phone", skills.handle("pause", remote=True))
+        self.assertEqual(self.player.calls, [])
+
+    def test_app_names(self):
+        self.assertEqual(media.app_name("Spotify.exe"), "Spotify")
+        self.assertEqual(media.app_name("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "Spotify")
+        self.assertEqual(media.app_name("Chrome"), "Chrome")
+        self.assertEqual(media.app_name("MSEdge"), "Edge")
+        self.assertEqual(media.app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player")
+        self.assertEqual(media.app_name("something.else"), "")
+
+
+class Lock(Base):
+    def test_lock(self):
+        for t in ["lock my pc", "lock the computer", "lock the screen", "lock screen"]:
+            self.assertEqual(skills.handle(t), "Locked.", t)
+        self.assertEqual(skills.handle("lock my pc", remote=True), "Locked.")      # allowed from the phone
+        self.assertEqual(len(self.locked), 5)
+        self.assertIsNone(skills.handle("lock in"))
+        self.assertIsNone(skills.handle("lock the door"))
+
+
+class Numbers(unittest.TestCase):
+    def test_pct(self):
+        for w, n in {"30": 30, "thirty": 30, "thirty five": 35, "thirty-five": 35, "seventy two": 72,
+                     "a hundred": 100, "hundred": 100, "nineteen": 19, "zero": 0, "ninety nine": 99}.items():
+            self.assertEqual(media._pct(w), n, w)
 
 
 class Model(Base):

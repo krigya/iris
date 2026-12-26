@@ -1,7 +1,7 @@
 """'Which model / AI are you using?' answered from config, so it's always true."""
 from urllib.parse import urlparse
 
-import config
+import models
 from . import skill
 
 
@@ -19,13 +19,9 @@ def _pretty(model: str) -> str:
     return " ".join(out).replace("QWEN", "Qwen")
 
 
-def _where() -> str:
-    if not config.BASE_URL:
-        return "through the Claude API"
-    u = urlparse(config.BASE_URL)
-    if u.port == 11434 or u.hostname in ("127.0.0.1", "localhost"):
-        return "locally on your GPU through Ollama"
-    return f"through {u.hostname}"
+def _where(s) -> str:
+    return {"claude": "through the Claude API", "ollama": "locally on your GPU through Ollama",
+            "openrouter": "through OpenRouter"}.get(s.provider) or f"through {urlparse(s.base_url).hostname}"
 
 
 @skill(r"(?:which|what) (?:ai|model|models|brain|llm|language model|a i)(?: (?:are|is) (?:you|this|that))?(?: (?:are you )?"
@@ -33,7 +29,9 @@ def _where() -> str:
        r"what(?:'s| is) your (?:model|brain|llm)|what are you (?:running on|powered by|based on)|"
        r"what model (?:do you|are you) (?:use|using|run|running)")
 def which_model(m, remote):
-    fast, smart = _pretty(config.FAST_MODEL), _pretty(config.SMART_MODEL)
-    if fast == smart:
-        return f"I'm running {fast}, {_where()}."
-    return f"Everyday replies use {fast} and harder ones use {smart}, {_where()}."
+    fast, smart = models.slot("fast"), models.slot("smart")
+    if fast.same_model(smart):
+        return f"I'm running {_pretty(fast.model)}, {_where(fast)}."
+    where = "" if _where(fast) == _where(smart) else f", {_where(fast)},"
+    return (f"Everyday replies use {_pretty(fast.model)}{where} and harder ones use {_pretty(smart.model)}, "
+            f"{_where(smart)}.")

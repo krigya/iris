@@ -30,3 +30,13 @@
 | Timers persist in `memory/timers.json`, written atomically on every set/cancel/ring; loaded once, lazily | Survive restarts. Lazy load means a timer set before the voice loop starts can't overwrite saved ones. |
 | Missed timers (ended while Iris was off) announced only if under 6 h old | Hearing about yesterday's pasta timer is noise. |
 | Timer Telegram ring uses the Bot API directly (`integrations/notify.py`), on its own thread | Works whether or not the Telegram bridge is running, adds no packages, never delays the spoken ring. |
+| Volume goes through the Windows mixer (`pycaw`), play/pause and "what's playing" through Windows' media controls (WinRT); media keys only as the fallback | Exact levels ("set it to 30" is one call, not 65 key presses), "mute"/"pause" never toggle the wrong way, per-app volume. All calls on one worker thread with a 1.5 s timeout so a stuck driver can't freeze her. |
+| Read-only media questions ("what's playing", "what's the volume") work from Telegram and in anti-cheat games; changes still don't | They press nothing and change nothing. The anti-cheat rule stays for every change, even though pycaw isn't simulated input, to keep one simple rule. |
+| "Lock my PC" works from Telegram | Locking only removes access; "I left my PC unlocked" is exactly when he'd ask from his phone. |
+| Per-app volume only for named apps (Spotify, Discord, Chrome, Edge, Firefox, VLC, Teams, Steam); "YouTube" means the whole system | A YouTube tab could be in any browser. If the named app has no audio, she says so instead of changing the master volume. |
+| Screenshots only ever go to the vision slot | One rule to reason about: a hosted smart model never sees the screen unless he makes it the vision model too. |
+| Old thinking blocks are dropped between turns, and the system prompt is fixed within a turn | Newer Claude models reject thinking whose earlier context changed; `remember` changes the prompt. |
+| Quit and sleep must match the whole request | Matching anywhere closed her on ordinary questions. |
+| She never says "Iris" or "wake up" aloud in fixed lines | The mic hears them and she wakes or answers herself. |
+| Echo check needs her words AND speech starting within 0.3 s of hers | He may repeat a phrase she suggested; that's a real request. |
+| Typing by code skips questions, and never runs from the phone | "How do I write a loop" must not paste into his document. |

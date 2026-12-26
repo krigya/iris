@@ -105,6 +105,8 @@ def paste_text(text: str) -> str:
     app, title = _where()
     if app in ("Terminal", "PowerShell"):
         return "Didn't type: the active window is the terminal. Click into the place you want the text first."
+    if app.lower() in BLOCKED_GAMES:
+        return f"Didn't type: {app} has anti-cheat and simulated input could get his account banned."
     try:
         old = _get_clip()
     except Exception:

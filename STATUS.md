@@ -1,4 +1,4 @@
-# Iris - status (as of 12 Dec 2026)
+# Iris - status (as of 26 Dec 2026)
 
 Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: github.com/krigya/iris (C:\dev\iris).
 
@@ -19,7 +19,7 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - Tools: find/open/read files (SQLite FTS index of chosen folders, `index_folders.txt`), open_app, list_apps, open_website (Chrome), open_chat (WhatsApp Ctrl+F / Discord Ctrl+K), look_at_screen (auto when he mentions the screen; screenshot goes straight to the vision brain), what_was_i_doing, get_schedule + upcoming_deadlines (UCL timetable + Moodle .ics links in .env), type_text / insert_latex / press_keys / game_action ("hands").
 - "Type/write/insert ... into ..." is handled by code (generate text, then paste) because the 8B model can't reliably pass long text to tools.
 - Lie detector: if she claims an action but no action tool ran, code forces a retry.
-- Telegram bridge (`integrations/telegram.py`): text Iris from phone; owner-locked; hands blocked remotely; screen questions send the screenshot.
+- Telegram: only the timer ring exists (`integrations/notify.py`). The bridge for texting Iris (`integrations/telegram.py`) is **missing**: not on disk, in git, in the backup or in the old zips. `Brain.chat(..., remote=True)` is ready for it and blocks hands, volume and media.
 
 ## Known weaknesses
 - 8B brain still invents abilities / makes maths slips; rules + checkers patch this.
@@ -30,7 +30,7 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - Quit (tray, "Iris, shut down", Ctrl+C in voice_main/main) now unloads the Ollama models (`brain/ollama.py`, keep_alive=0, falls back to `ollama stop`).
 - README rewritten for the portfolio; `.env.example` matches the real Ollama setup.
 - `memory/profile.md` untracked (public repo); template at `memory/profile.example.md`.
-- Still to do: record demo clip; `integrations/telegram.py` was never committed.
+- Still to do: record demo clip; rebuild `integrations/telegram.py`.
 
 ## Fast-path skills (next-steps item 1 from the Osiris comparison)
 - `skills/` runs before the brain: time, date, year, timers (set / check / cancel, several at once, ring by voice), volume up/down/set/mute, play/pause, next/previous track, "which model are you using".
@@ -38,7 +38,20 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - `Brain.chat(..., remote=True)` blocks media/volume (for Telegram). Anti-cheat games block them too.
 - Timers are saved to `memory/timers.json` (gitignored) and restored when the voice loop starts. Ones that ended while Iris was off are announced if under 6 h old ("finished while I was off, at ten past three"), older ones dropped.
 - When a timer rings it also goes to Telegram (`integrations/notify.py`, plain Bot API, background thread). Needs `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` in `.env`; silently off without them.
+- Media/volume (next-steps item 3): exact volume via the Windows mixer (`pycaw`): "set the volume to thirty five", "max volume", "what's the volume", "is it muted", steps of 10 / 4 ("a bit") / 20 ("a lot") with the new level spoken, turning up also unmutes. Per-app: "turn Spotify down", "set Discord to 20", "mute Chrome". "Mute"/"unmute" and "pause"/"play" are explicit, never toggles ("It's already paused"). "What's playing" / "what song is this" reads Windows' media controls (`winrt-Windows.Media.Control`). "Lock my PC" (also from Telegram). Falls back to media keys if the packages are missing.
 - Tests: `python -m unittest tests.test_skills -v` (no mic/GPU/Ollama needed).
 
+## Model switchboard (Stage 1)
+- `models.py`: fast / smart / vision slots from `.env`, each `ollama/...`, `openrouter/...` or `claude/...`. The current `.env` still runs everything locally.
+- Hard requests go to smart ("Give me a moment." first if it's a different model). If it fails, the fast model answers. Hosted providers are tested against a fake server only, not with real keys.
+
+## Trust fixes (from the real logs)
+- "Go sleep" / "I sleep" now sleep her. Quit and sleep must be the whole request, so "how do I quit vim" and "turn off the lights" don't close her (`voice/intent.py`).
+- She no longer says her own wake word, and ignores her own voice in the mic and fillers like "mm-hmm" in follow-ups.
+- Lie detector: understands curly apostrophes and more claims; if the retry still only claims it, she says she hasn't done it.
+- "Turn it down to about 50", "main system volume", "it's too loud", "kill the music" are handled in code.
+- Restored the "type ... into ..." code path, which was in this file but missing from the code.
+- Tests: `python -m unittest tests.test_brain tests.test_voice tests.test_skills`
+
 ## Next up
-Stage 1 (model switchboard). See ROADMAP.md.
+Chat window, new icon, orb redesign. Then a replay test of real past commands.

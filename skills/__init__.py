@@ -18,7 +18,7 @@ last = {"name": None, "time": 0.0}          # the most recent skill, for "a bit 
 
 # Polite wrappers that don't change the meaning ("Hey, could you please tell me what time it is?")
 _LEAD = re.compile(r"^(?:(?:hey|hi|ok|okay|so|um+|uh+|right|and|also|please|"
-                   r"can you|could you|would you|will you|can i get|tell me|quickly)\b[\s,]*)+", re.IGNORECASE)
+                   r"can you|could you|can we|could we|let's|just|would you|will you|can i get|tell me|quickly)\b[\s,]*)+", re.IGNORECASE)
 _TAIL = re.compile(r"[\s,]*\b(?:please|for me|thanks|thank you|mate|now|right now|real quick|quickly)$",
                    re.IGNORECASE)
 
@@ -33,6 +33,7 @@ def skill(pattern: str):
 def normalise(text: str) -> str:
     t = re.sub(r"\s+", " ", text.strip().lower().replace("’", "'"))
     t = t.strip(" ,.!?")
+    t = re.sub(r"\b(?:main|master|system|pc)(?: system)? volume\b", "volume", t)
     for _ in range(3):                                   # "okay, please, can you ..."
         t = _TAIL.sub("", _LEAD.sub("", t)).strip(" ,.!?")
     return t

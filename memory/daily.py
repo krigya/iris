@@ -37,7 +37,7 @@ def _conversation_text(day: str, limit: int = 5000) -> str:
     return text[-limit:]
 
 
-def write_summary(client, model: str, day: str, extra: dict) -> bool:
+def write_summary(slot, day: str) -> bool:
     start = datetime.strptime(day, "%Y-%m-%d")
     act = activity.summary(start, start + timedelta(days=1), max_lines=40)
     conv = _conversation_text(day)
@@ -47,8 +47,8 @@ def write_summary(client, model: str, day: str, extra: dict) -> bool:
               "4-7 short bullet points: what he worked on (courses, projects, files), roughly how long, "
               "anything he asked to remember or plans he mentioned, and how much gaming. Facts only, no fluff.\n\n"
               f"<activity>\n{act}\n</activity>\n\n<conversations>\n{conv or '(none)'}\n</conversations>")
-    resp = client.messages.create(model=model, max_tokens=400, **extra,
-                                  messages=[{"role": "user", "content": prompt}])
+    resp = slot.client.messages.create(
+        **slot.params(), messages=[{"role": "user", "content": prompt}])
     text = "".join(b.text for b in resp.content if b.type == "text").strip()
     if text:
         DAILY_DIR.mkdir(exist_ok=True)
@@ -57,7 +57,7 @@ def write_summary(client, model: str, day: str, extra: dict) -> bool:
     return bool(text)
 
 
-def start_diary_writer(client, model: str, extra: dict):
+def start_diary_writer(slot):
     """In the background: write diaries for any of the last 7 days that don't have one yet."""
     def run():
         time.sleep(30)                                  # let startup finish first
@@ -65,7 +65,7 @@ def start_diary_writer(client, model: str, extra: dict):
             day = f"{datetime.now() - timedelta(days=back):%Y-%m-%d}"
             if not (DAILY_DIR / f"{day}.md").exists():
                 try:
-                    write_summary(client, model, day, extra)
+                    write_summary(slot, day)
                 except Exception as e:
                     print(f"[daily] couldn't summarise {day}: {e}")
     threading.Thread(target=run, daemon=True).start()

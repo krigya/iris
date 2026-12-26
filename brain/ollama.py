@@ -8,26 +8,24 @@ import os
 import shutil
 import subprocess
 import urllib.request
-from urllib.parse import urlparse
 
 import config
+import models
+
+
+def _local_slots() -> list:
+    return [s for s in map(models.slot, ("fast", "smart", "vision")) if s.local]
 
 
 def _ollama_host() -> str | None:
-    """The Ollama server, or None if Iris is talking to a hosted API instead."""
+    """The Ollama server, or None if every slot is a hosted API."""
     if os.getenv("OLLAMA_HOST_URL"):
         return os.getenv("OLLAMA_HOST_URL").rstrip("/")
-    if not config.BASE_URL:
-        return None
-    u = urlparse(config.BASE_URL)
-    if u.port == 11434 or u.hostname in ("127.0.0.1", "localhost"):
-        return f"{u.scheme}://{u.hostname}:{u.port or 11434}"
-    return None
+    return next((s.base_url.rstrip("/") for s in _local_slots()), None)
 
 
 def _local_models() -> list[str]:
-    vision = os.getenv("IRIS_VISION_MODEL") or "qwen3-vl:8b-instruct"   # same default as tools/screen.py
-    return list(dict.fromkeys(m for m in (config.FAST_MODEL, config.SMART_MODEL, vision) if m))
+    return list(dict.fromkeys(s.model for s in _local_slots()))
 
 
 def unload_models(timeout: float = 3.0) -> list[str]:

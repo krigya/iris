@@ -27,3 +27,6 @@ google-auth-oauthlib
 pystray
 # Phase 6 - hands (clipboard)
 pywin32; sys_platform == 'win32'
+# Media and volume (exact levels, per-app, what's playing)
+pycaw; sys_platform == 'win32'
+winrt-Windows.Media.Control; sys_platform == 'win32'

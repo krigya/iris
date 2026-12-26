@@ -10,8 +10,8 @@
 ## Next
 | # | Stage | Outcome |
 |---|---|---|
-| 0 | Tidy up | Commit, README + demo clip, "Quit Iris" also frees the GPU (`ollama stop`). **Done except: demo clip, commit `integrations/telegram.py`** |
-| 1 | Model switchboard | fast / smart / vision slots in `.env`, each can be local Ollama, OpenRouter (e.g. Nemotron 3.5 Lightning) or Claude; automatic routing |
+| 0 | Tidy up | Commit, README + demo clip, "Quit Iris" also frees the GPU (`ollama stop`). **Done except: demo clip, rebuild `integrations/telegram.py`** |
+| 1 | Model switchboard | fast / smart / vision slots in `.env`, each can be local Ollama, OpenRouter (e.g. Nemotron 3.5 Lightning) or Claude; automatic routing. **Done; hosted models not yet tried with real keys** |
 | 2 | Benchmark and pick | Compare models on his real tasks: first-word latency, correct tool use, fake-action rate |
 | 3 | n8n morning briefing | 8am Telegram + spoken: lectures, deadlines, unread email |
 | 4 | Email watcher + deadline nudges | Important emails summarised on arrival; "due in 24h" warnings; Gmail via n8n |

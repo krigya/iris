@@ -6,14 +6,10 @@ import os
 import re
 import sys
 
-import anthropic
-
-import config
+import models
 from . import tool
 
-VISION_MODEL = os.getenv("IRIS_VISION_MODEL") or ("qwen3-vl:8b-instruct" if config.BASE_URL else config.SMART_MODEL)
 MAX_SIDE = int(os.getenv("IRIS_SCREEN_MAX", "1920"))     # screenshot is shrunk to this many pixels
-_client = None
 
 if sys.platform == "win32":
     try:
@@ -71,11 +67,6 @@ def capture():
     return title, screenshot_b64(cx, cy)
 
 
-def brain_sees_images() -> bool:
-    """True when the brain model itself can see images, so screenshots go straight to it."""
-    return VISION_MODEL in (config.FAST_MODEL, config.SMART_MODEL) or not config.BASE_URL
-
-
 @tool(
     "look_at_screen",
     "Take a screenshot of Agastya's screen and look at it. Use ONLY when he asks about what's on his screen "
@@ -85,16 +76,11 @@ def brain_sees_images() -> bool:
     ["question"],
 )
 def look_at_screen(question: str):
-    global _client
     title, cx, cy = active_window()
     image = screenshot_b64(cx, cy)
-    if _client is None:
-        _client = anthropic.Anthropic(api_key=config.API_KEY, base_url=config.BASE_URL)
-    extra = {"thinking": {"type": "disabled"}} if config.BASE_URL else {}
-    resp = _client.messages.create(
-        model=VISION_MODEL,
-        max_tokens=900,
-        **extra,
+    vision = models.slot("vision")
+    resp = vision.client.messages.create(
+        **vision.params(),
         messages=[{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
             {"type": "text", "text": (
