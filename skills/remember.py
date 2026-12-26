@@ -18,7 +18,7 @@ def _about_him(text: str) -> str:
     return t[0].upper() + t[1:]
 
 
-@skill(r"(?:remember|note|don't forget|make a note|(?:just )?so you know|fyi|for future reference|btw|by the way)(?: that| this)?[:,]? (?P<what>(?!to |when |the time |how |what |who |where |if |about )"
+@skill(r"(?:remember|note|don't forget|make a note|(?:just )?(?:so )?you know|fyi|for future reference|btw|by the way)(?: that| this)?[:,]? (?P<what>(?!to |when |the time |how |what |who |where |if |about )"
        r".*\b(?:is|are|was|i|i'm|im|my|has|have|likes?|loves?|hates?|starts?|ends?|moved|changed|got)\b.*)")
 def remember(m, remote):
     from . import original

@@ -170,6 +170,21 @@ class Opening(SkillBase):
         self.assertIsNone(skills.handle("search it up on google"))
 
 
+class MoreWordings(SkillBase):
+    """Misses found by replay.py."""
+
+    def test_handled(self):
+        self.audio.ok = True
+        self.assertIn("up", skills.handle("I can barely hear this, give me more sound"))
+        self.assertEqual(skills.handle("increase volume to 80"), "Volume's at 80 percent.")
+        with mock.patch.object(skills.usage, "answer", return_value="3 hours") as a:
+            skills.handle("how many hours of rocket league did I rack up yesterday")
+            a.assert_called_once_with("rocket league", "yesterday")
+        with mock.patch.object(skills.remember.store, "add", return_value=True) as add:
+            skills.handle("just so you know my mechanics exam moved to 12 May")
+            self.assertEqual(add.call_args.args, ("His mechanics exam moved to 12 May", "event"))
+
+
 class Undo(SkillBase):
     def test_takes_back_the_last_thing(self):
         self.audio.ok, self.audio.lvl = True, 40

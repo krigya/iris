@@ -98,7 +98,7 @@ class AllLocal(Base):
         self.assertEqual(str(req.url), LOCAL + "/v1/messages")
         self.assertEqual(body["model"], QWEN)
         self.assertEqual(body["thinking"], {"type": "disabled"})
-        self.assertEqual(body["max_tokens"], 1024)
+        self.assertEqual(body["max_tokens"], 2048)
         self.assertTrue(body["system"].endswith("/no_think"))
 
     def test_no_filler_when_smart_is_the_same_model(self):

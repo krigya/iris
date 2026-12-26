@@ -102,6 +102,11 @@ def app_time(m, remote):
     return answer(m["app"], m["when"])
 
 
+@skill(rf"how (?:many hours|much time|much) (?:of |on )?{_APP} (?:did|have) i (?:rack(?:ed)? up|play(?:ed)?|do|done|get|got|put|spend|spent)(?: in)?(?: {_WHEN})?")
+def hours_of(m, remote):
+    return answer(m["app"], m["when"])
+
+
 @skill(rf"(?:what(?:'s| is|'s been| was)) my {_APP} (?:time|playtime|hours)(?: {_WHEN})?")
 def my_app_time(m, remote):
     return answer(m["app"], m["when"])

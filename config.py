@@ -23,7 +23,7 @@ CHAT_HOTKEY = os.getenv("IRIS_CHAT_HOTKEY", "ctrl+alt+i")     # opens the chat w
 ORB_IN_GAMES = os.getenv("IRIS_ORB_IN_GAMES", "hide")            # over a full-screen app: "hide" or "still"
 UI_FILE = MEMORY_DIR / "ui.json"                               # window size, position and the speaker toggle
 
-MAX_TOKENS = 1024
+MAX_TOKENS = 2048         # a limit, not a target: worked maths answers were being cut off at 1024
 HISTORY_CHARS = 9000      # ~2,500 tokens of chat: with her instructions, a screenshot and a reply it still fits in 8,192
 MAX_HISTORY = 40          # messages kept in short-term memory
 MAX_TOOL_ROUNDS = 6       # safety cap on tool loops per turn

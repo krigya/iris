@@ -292,6 +292,7 @@ def _step_size(text: str, follow_up: bool) -> int:
        rf"(?:the )?(?:volume|sound) (?P<dir2>up|down){_BIT}|"
        rf"(?:make (?:it|{_APP}) |go )?{_HOW}(?P<dir3>louder|quieter|softer)(?: please)?|"
        rf"(?:it's|it is|that's|this is|the (?:music|volume) is) (?:way |far |a (?:bit|little) |much )?too (?P<dir5>loud|noisy|quiet)(?:,? (?:sort|fix) it(?: out)?)?|"
+       r"i can(?:'t| barely| hardly| not|not)(?: really)? (?P<dir6>hear) (?:this|it|that|anything|the music|you)(?:,? .{0,40})?|"
        rf"{_APP} {_HOW}(?P<dir4>louder|quieter|softer|up|down)|"
        rf"(?:lower|raise|increase|decrease|reduce)(?: {_THING}){_BIT}|"
        rf"(?P<more>(?:a (?:bit|little|lot|touch|tad) |slightly |even |)more|again|(?:a bit|a little) more)")
@@ -306,6 +307,8 @@ def volume_step(m, remote):
     else:
         word = g.get("dir") or g.get("dir2") or g.get("dir3") or g.get("dir4") or text
         direction = "up" if re.search(r"\b(up|louder|raise|increase)\b", word) else "down"
+        if g.get("dir6"):
+            direction = "up"
         if g.get("dir5"):
             direction = "down" if g["dir5"] != "quiet" else "up"
         app = next((a for a in APPS if re.search(rf"\b{a}\b", text)), None)
@@ -351,7 +354,7 @@ def _pc(name: str) -> str:
 
 
 @skill(rf"(?:set|put|change|turn)?(?: the)? ?(?:volume|sound)(?: to| at| on)? {_pc('n')}|"
-       rf"(?:set|put|change|turn|bring)(?: up| down)? (?:it|the volume|volume|the sound)(?: up| down)? (?:to|at|on) "
+       rf"(?:set|put|change|turn|bring|increase|raise|lower|reduce|decrease)(?: up| down)? (?:it|the volume|volume|the sound)(?: up| down)? (?:to|at|on) "
        rf"{_pc('n2')}|"
        rf"(?:set|put|change|turn|bring)(?: up| down)? (?P<app>{_APP})(?: volume)?(?: up| down)? (?:to|at|on) "
        rf"{_pc('n3')}|"

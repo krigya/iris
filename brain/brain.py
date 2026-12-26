@@ -191,6 +191,10 @@ class Brain:
             return len(c)
         return sum(8000 if (b.get("type") if isinstance(b, dict) else b.type) == "image" else len(str(b)) for b in c)
 
+    @staticmethod
+    def _personal(text: str) -> bool:
+        return bool(ABOUT_HIM.search(text)) and not HOW_TO.search(text)
+
     def _facts(self, text: str) -> str:
         """Real information for this message, fetched by code before she answers."""
         if need := look_up(text):
@@ -201,7 +205,7 @@ class Brain:
     def _reminders(text: str) -> str:
         """Older memories that this message is about. Looked up by code, so she needn't think of searching."""
         shown = store.picture()
-        personal = bool(ABOUT_HIM.search(text)) and not HOW_TO.search(text)
+        personal = Brain._personal(text)
         found = [r for r in store.recall(text, limit=4, chats=personal)
                  if r.split("] ", 1)[1] not in shown and store._stripped(text) not in store._stripped(r)]
         if found:
@@ -374,7 +378,8 @@ class Brain:
         self._tidy_last_turn()
         slot = self.pick_slot(user_text, force_deep)
         content = (stamp(user_text, show_window=False) if SMALL_TALK.fullmatch(user_text.strip().replace("’", "'"))
-                   else stamp(user_text) + self._facts(user_text)) + (TYPED_NOTE if typed else "")
+                   # (nor for questions about his life, where the open window only leads her astray)
+                   else stamp(user_text, show_window=not self._personal(user_text)) + self._facts(user_text)) + (TYPED_NOTE if typed else "")
         if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
             yield "Let me take a look.\n"
             print("\n[tool] screenshot (automatic)")
@@ -385,7 +390,8 @@ class Brain:
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
                 {"type": "text", "text": f"{content}\n\n(Attached: a screenshot of his screen right now. "
                                          f"Active window: '{title}'. Read it carefully, including tables, "
-                                         f"numbers, exponents and equations, and answer from it.)"},
+                                         f"numbers, exponents and equations, and answer straight from it. "
+                                         f"Everything you need is in the picture, so don't open or search for files.)"},
             ]
         if typing:                                          # he wants text typed into his document
             if isinstance(content, str):
