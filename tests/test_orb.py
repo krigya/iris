@@ -101,6 +101,22 @@ class Levels(unittest.TestCase):
         self.assertGreater(levels.current("listening"), .5)
 
 
+class Crash(unittest.TestCase):
+    def test_restarts_a_few_times_then_gives_up(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(iris_app, "RESTARTS", Path(d) / "r.json"):
+            self.assertEqual([iris_app.may_restart(1000 + i) for i in range(5)], [True, True, True, False, False])
+            self.assertTrue(iris_app.may_restart(2000))
+
+    def test_only_one_at_a_time(self):
+        first = mock.Mock()
+        second = mock.Mock(bind=mock.Mock(side_effect=OSError))
+        with mock.patch.object(iris_app.socket, "socket", side_effect=[first, second]):
+            self.assertIs(iris_app.only_one(False), first)
+            self.assertIsNone(iris_app.only_one(False))
+        with mock.patch.object(iris_app.socket, "socket", side_effect=[second, second, first]), mock.patch.object(iris_app.time, "sleep"):
+            self.assertIs(iris_app.only_one(True), first)                # after a crash, it waits its turn
+
+
 class App(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -1,6 +1,7 @@
 """Iris without the terminal: a tray icon + a floating orb with live subtitles.
 Run hidden with:  .venv\\Scripts\\pythonw.exe iris_app.py   (or the 'Iris' shortcut from install_iris.py)"""
 import ctypes
+import json
 import os
 import queue
 import socket
@@ -370,12 +371,44 @@ def shutdown():
         os._exit(0)
 
 
-def main():
-    # only one Iris at a time
-    lock = socket.socket()
+RESTARTS = config.MEMORY_DIR / "restarts.json"
+
+
+def may_restart(now: float | None = None) -> bool:
+    """At most 3 restarts in 10 minutes, so a fault she can't get past doesn't loop for ever."""
+    now = now or time.time()
     try:
-        lock.bind(("127.0.0.1", 47822))
-    except OSError:
+        recent = [t for t in json.loads(RESTARTS.read_text()) if now - t < 600]
+    except (OSError, ValueError, TypeError):
+        recent = []
+    if len(recent) >= 3:
+        return False
+    RESTARTS.write_text(json.dumps(recent + [now]))
+    return True
+
+
+def restart():
+    log("[crash] starting again")
+    subprocess.Popen([sys.executable, str(config.ROOT / "iris_app.py"), "--restarted"], cwd=config.ROOT)
+    os._exit(1)
+
+
+def only_one(restarted: bool) -> socket.socket | None:
+    """The lock that stops a second Iris. After a crash, give the old one a moment to let go of it."""
+    for _ in range(20 if restarted else 1):
+        lock = socket.socket()
+        try:
+            lock.bind(("127.0.0.1", 47822))
+            return lock
+        except OSError:
+            lock.close()
+            time.sleep(.5 if restarted else 0)
+    return None
+
+
+def main():
+    lock = only_one("--restarted" in sys.argv)
+    if not lock:
         return
 
     if sys.platform == "win32":                              # or the taskbar groups her with Python, with its icon
@@ -404,6 +437,10 @@ def main():
             loop.run()
         except Exception:
             log(traceback.format_exc())
+            if may_restart():
+                ui.problem("Something went wrong. Starting again.")
+                time.sleep(2)
+                restart()
             ui.state("idle")
             ui.problem("Something went wrong. Right-click the tray icon and choose Open log.")
             ui.notice("Something went wrong, so I have to close. Right-click the tray icon and choose Open log.")
