@@ -31,7 +31,8 @@ CLAIMS_ACTION = re.compile(
     r"(?:^|[.!?]\s*|\bi'?m (?:now )?|\bi am )(turning|setting|muting|pausing|pasting|typing|inserting|opening|locking) "
     r"(it|that|this|the|your|volume|down|up)\b|"
     r"\b(volume|timer|alarm|reminder|sound)('s| is| has been)? (now )?(set|muted|turned|cancelled)\b|"
-    r"(?:^|[.!?*]\s*)(typed|pasted|inserted)\b", re.IGNORECASE)
+    r"\b(enter|keys?|shortcut) (is |was |has been )?(now )?pressed\b|"
+    r"(?:^|[.!?*]\s*)(typed|pasted|inserted|pressed|sent|done)\b", re.IGNORECASE)
 ASKED_TO_OPEN = re.compile(r"\b(open|launch|start|load)\b", re.IGNORECASE)
 
 
@@ -86,6 +87,14 @@ def _plain(blocks: list) -> list[dict]:
     return out or [{"type": "text", "text": "[no reply]"}]
 
 
+class Cancelled(Exception):
+    """He pressed Stop."""
+
+
+TYPED_NOTE = ("\n(He typed this in the chat window, so your reply is READ, not heard: ignore the voice mode rules. "
+              "Normal numbers, markdown, code blocks and LaTeX maths are fine.)")
+
+
 class Brain:
     def __init__(self):
         fast = models.slot("fast")
@@ -94,6 +103,8 @@ class Brain:
         config.log(f"[models] {models.summary()}")
         self.history: list[dict] = []
         self._warned = False
+        self._stream = None
+        self.last_said: list[str] = []
         start_background_indexer()
         activity.start_tracker()
         daily.start_diary_writer(fast)
@@ -147,6 +158,34 @@ class Brain:
             if m["role"] == "assistant" and isinstance(m["content"], list):
                 m["content"] = _plain(m["content"])
 
+    def _index(self, msg: dict) -> int:
+        return next(i for i, m in enumerate(self.history) if m is msg)
+
+    def close_stream(self):
+        """Unblock a request that's waiting on the model (called from another thread by Stop)."""
+        stream = self._stream
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def note(self, user_text: str, reply: str):
+        """An exchange handled by code, kept so she knows it happened."""
+        self.history.append({"role": "user", "content": stamp(user_text)})
+        self.history.append({"role": "assistant", "content": reply})
+        daily.log_turn(user_text, reply)
+        self._trim_history()
+
+    def forget_unanswered(self) -> bool:
+        """Drop a request that never got a reply, so it can be asked again. False if tools already ran for it."""
+        last = self.history[-1] if self.history else None
+        if last and last["role"] == "user":
+            if isinstance(last["content"], list) and any(b.get("type") == "tool_result" for b in last["content"]):
+                return False
+            self.history.pop()
+        return True
+
     def reset(self):
         self.history.clear()
 
@@ -171,7 +210,7 @@ class Brain:
         except Exception as e:
             print(f"[brain] warm-up failed: {e}")
 
-    def _write_and_type(self, user_text: str, content, slot: models.Slot) -> str:
+    def _write_and_type(self, user_text: str, content, slot: models.Slot, cancel=None) -> str:
         """Generate the text to insert (no tools, no chat), paste it at his cursor, and say it's done."""
         from memory.activity import current
         from tools.hands import paste_text
@@ -197,6 +236,8 @@ class Brain:
         text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
         if not text or resp.stop_reason == "refusal":
             return "I couldn't work out what to write there. Could you say it differently?"
+        if cancel is not None and cancel.is_set():
+            raise Cancelled
         result = paste_text(text)
         config.log(f"[tool] write_and_type -> {result} | {text[:100]!r}")
         done = result.startswith("Typed")
@@ -211,16 +252,22 @@ class Brain:
         The exchange still goes into history so follow-ups work."""
         reply = skills.handle(user_text, remote=remote)
         if reply:
-            self.history.append({"role": "user", "content": stamp(user_text)})
-            self.history.append({"role": "assistant", "content": reply})
-            daily.log_turn(user_text, reply)
-            self._trim_history()
+            self.note(user_text, reply)
         return reply
 
-    def chat_stream(self, user_text: str, force_deep: bool = False, voice: bool = False, remote: bool = False):
+    def chat_stream(self, user_text: str, force_deep: bool = False, voice: bool = False, remote: bool = False,
+                    typed: bool = False, cancel=None):
         """Yield the reply text piece by piece as it's generated (runs tools in between).
-        remote=True for messages from the phone (Telegram): no volume/media keys, no typing."""
+        remote=True for messages from the phone (Telegram): no volume/media keys, no typing.
+        typed=True: from the chat window (same permissions as voice). cancel: an Event that stops the reply."""
+        self.last_said = said = []
+
+        def check():
+            if cancel is not None and cancel.is_set():
+                raise Cancelled
+
         if not force_deep and (reply := self._skill_reply(user_text, remote)):
+            said.append(reply)
             yield reply
             return
         typing = wants_typing(user_text)
@@ -229,7 +276,7 @@ class Brain:
             return
         self._tidy_last_turn()
         slot = self.pick_slot(user_text, force_deep)
-        content = stamp(user_text)
+        content = stamp(user_text) + (TYPED_NOTE if typed else "")
         if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
             yield "Let me take a look.\n"
             print("\n[tool] screenshot (automatic)")
@@ -246,7 +293,7 @@ class Brain:
             if isinstance(content, str):
                 yield "On it.\n"
                 slot = models.slot("smart")
-            reply = self._write_and_type(user_text, content, slot)
+            reply = self._write_and_type(user_text, content, slot, cancel)
             daily.log_turn(user_text, reply)
             yield reply
             return
@@ -254,8 +301,9 @@ class Brain:
         if voice and slot.name == "smart" and not slot.same_model(models.slot("fast")):
             yield "Give me a moment.\n"                    # bigger, slower model: don't leave him in silence
         self.history.append({"role": "user", "content": content})
+        asked = self.history[-1]
         system = self._system(slot, voice)                  # fixed for the whole turn, even if a tool edits the notes
-        said, tools_used, checked, mark = [], set(), False, 0
+        tools_used, checked, mark = set(), False, 0
         try:
             for _ in range(config.MAX_TOOL_ROUNDS):
                 while True:
@@ -263,15 +311,23 @@ class Brain:
                     try:
                         with slot.client.messages.stream(**slot.params(), system=system, tools=get_schemas(),
                                                          messages=self._messages(slot)) as stream:
+                            self._stream = stream
+                            check()
                             for text in stream.text_stream:
+                                check()
                                 said.append(text)
                                 yield text
+                            check()                      # a closed stream can also just end early
                             final = stream.get_final_message()
                         break
-                    except anthropic.APIError as e:
+                    except Exception as e:
+                        check()                          # closing the stream makes it fail; that's just Stop
+                        if not isinstance(e, anthropic.APIError):
+                            raise
                         # only if she hasn't started this sentence: he shouldn't hear the answer twice
                         if len(said) > before or not (backup := self._backup(slot, e)):
                             raise
+                        self._stream = None
                         slot, system = backup, self._system(backup, voice)
                         self._tidy_last_turn()
                 self.history.append({"role": "assistant", "content": final.content})
@@ -285,10 +341,14 @@ class Brain:
                     if lied and checked:                # told to use a tool and still only claimed it: own up
                         config.log("[check] still claimed it after the retry; corrected out loud")
                         said.append(" Actually, no, I haven't done that. Nothing happened.")
-                        self.history[-1]["content"] = "".join(said).strip()
                         yield said[-1]
+                        # keep the false claims out of her memory: a small model copies them
+                        del self.history[self._index(asked) + 1:]
+                        self.history.append({"role": "assistant", "content": "I couldn't do that, and nothing happened."})
+                        checked = False
                     elif lied:
                         checked, mark = True, len(said)
+                        claim = self.history[-1]
                         config.log(f"[check] claimed an action without a tool: {''.join(said)[:120]!r}")
                         self.history.append({"role": "user", "content": (
                             "(Automatic check from Iris's code, not from Agastya: you said you did something, "
@@ -298,6 +358,9 @@ class Brain:
                         continue
                     if not "".join(said).strip():      # never go silent
                         yield "Sorry, I lost my train of thought there. Could you say that again?"
+                    if checked:                         # the retry worked: forget the claim and the telling-off
+                        i = self._index(claim)
+                        del self.history[i:i + 2]
                     daily.log_turn(user_text, "".join(said).strip())
                     self._trim_history()
                     return
@@ -307,6 +370,7 @@ class Brain:
                 results = []
                 for block in final.content:
                     if block.type == "tool_use":
+                        check()                          # Stop also stops anything she hasn't done yet
                         tools_used.add(block.name)
                         results.append({
                             "type": "tool_result",
@@ -318,7 +382,7 @@ class Brain:
                 self.history.append({"role": "user", "content": results})
 
             yield "I got stuck in a tool loop there. Try rephrasing?"
-        except GeneratorExit:
+        except (GeneratorExit, Cancelled):
             # Interrupted mid-reply: record what she managed to say so history stays valid.
             daily.log_turn(user_text, "".join(said).strip() + " [interrupted]")
             last = self.history[-1]

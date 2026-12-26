@@ -18,6 +18,9 @@ MEMORY_DIR = ROOT / "memory"
 PROFILE_FILE = MEMORY_DIR / "profile.md"
 NOTES_FILE = MEMORY_DIR / "notes.md"
 
+CHAT_HOTKEY = os.getenv("IRIS_CHAT_HOTKEY", "ctrl+alt+i")     # opens the chat window from anywhere; blank = off
+UI_FILE = MEMORY_DIR / "ui.json"                               # window size, position and the speaker toggle
+
 MAX_TOKENS = 1024
 MAX_HISTORY = 40          # messages kept in short-term memory
 MAX_TOOL_ROUNDS = 6       # safety cap on tool loops per turn

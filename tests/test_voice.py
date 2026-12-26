@@ -44,17 +44,54 @@ class Loop(unittest.TestCase):
     """The real loop with a scripted microphone."""
 
     def run_loop(self, *heard):
+        """`heard`: what Whisper returns each time, or an exception from the microphone."""
         spoken, asked = [], []
-        with mock.patch.object(loop, "record_utterance", lambda **k: np.zeros(8000)), \
-             mock.patch.object(loop, "transcribe", lambda *_: script.pop(0)):
-            script = list(heard) + ["Iris, shut down"]
+        script = list(heard) + ["Iris, shut down"]
+
+        def record(**k):
+            if isinstance(script[0], Exception):
+                raise script.pop(0)
+            return np.zeros(8000)
+
+        class Speaker:
+            def speak_stream(self, gen, interruptible=True, on_first_audio=None, cancelled=None):
+                on_first_audio()
+                spoken.append("".join(gen))
+
+            def say(self, text, interruptible=True):
+                spoken.append(text)
+
+            def stop(self):
+                pass
+
+        with mock.patch.object(loop, "record_utterance", record), mock.patch("config.log"), \
+             mock.patch.object(loop, "transcribe", lambda *_: script.pop(0)), \
+             mock.patch.object(loop, "find_mic", return_value=True), mock.patch.object(loop, "calibrate"):
             v = loop.VoiceLoop(mock.Mock())
-            v.whisper, v.iris, v.speaker = None, mock.Mock(), mock.Mock()
-            v.iris.chat_stream = lambda c, voice: (asked.append(c), (x for x in ["Sure."]))[1]
-            v.speaker.speak_stream = lambda gen, on_first_audio: (spoken.append("".join(gen)), None)[1]
-            v.speaker.say = lambda t, interruptible: spoken.append(t)
+            v.whisper, v.session.brain, v.session.speaker = None, mock.Mock(last_said=[]), Speaker()
+            v.session.brain.chat_stream = lambda c, **k: (asked.append(c), (x for x in ["Sure."]))[1]
             v.run()
         return asked, spoken, v
+
+    def test_mic_lost_and_restored(self):
+        asked, _, v = self.run_loop("Iris, open Fortnite", loop.MicLost("unplugged"), "Iris, tell me a joke")
+        self.assertEqual(asked, ["open Fortnite", "tell me a joke"])
+        states = [c.args[0] for c in v.ui.state.call_args_list]
+        self.assertIn("no mic", states)
+        self.assertIn("idle", states[states.index("no mic"):])
+        notices = [c.args[0] for c in v.ui.notice.call_args_list]
+        self.assertEqual(len(notices), 2)
+        self.assertIn("type to me", notices[0])
+
+    def test_no_mic_at_startup(self):
+        with mock.patch.object(loop, "Brain"), mock.patch.object(loop, "load_whisper"), mock.patch("config.log"), \
+             mock.patch.object(loop, "Speaker"), mock.patch.object(loop.skills.timers, "restore"), \
+             mock.patch.object(loop, "calibrate", side_effect=loop.MicLost("none")):
+            v = loop.VoiceLoop(mock.Mock())
+            v.setup()
+        v.ui.notice.assert_called_once_with("No mic found, type to me instead.")
+        self.assertTrue(v.session.ready.is_set())              # typing works
+        self.assertEqual(v.ui.state.call_args.args[0], "no mic")
 
     def test_filler_is_not_answered(self):
         self.assertEqual(self.run_loop("Iris, open Fortnite", "Damn.")[0], ["open Fortnite"])

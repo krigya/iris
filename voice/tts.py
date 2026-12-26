@@ -7,12 +7,13 @@ import queue
 import random
 import re
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
 
 import config
-from .mic import wait_for_barge_in
+from .mic import AUDIO_LOCK as _PLAY_LOCK, wait_for_barge_in
 from .speech_text import speakable
 
 VOICES_DIR = config.ROOT / "voices"
@@ -57,8 +58,6 @@ def sentences(token_stream):
         yield buf.strip()
 
 
-_PLAY_LOCK = threading.RLock()
-
 
 class Speaker:
     def __init__(self):
@@ -90,14 +89,29 @@ class Speaker:
             return None, None
         return np.concatenate([c.audio_float_array for c in chunks]), chunks[0].sample_rate
 
-    def _play(self, audio, rate, interruptible):
+    def stop(self):
+        """Silence her now (from any thread)."""
+        try:
+            sd.stop()
+        except Exception:
+            pass
+
+    def _play(self, audio, rate, interruptible, cancelled=lambda: False):
         with _PLAY_LOCK:                      # a timer ringing mid-reply waits its turn instead of cutting her off
-            sd.play(audio, rate)
+            if cancelled():
+                return None
+            try:
+                sd.play(audio, rate)
+            except sd.PortAudioError as e:    # no speakers: the text still shows
+                config.log(f"[tts] can't play sound: {e}")
+                return None
             if interruptible:
-                captured = wait_for_barge_in(len(audio) / rate)
+                captured = wait_for_barge_in(len(audio) / rate, cancelled)
                 if captured:
                     sd.stop()
                     return captured
+            if cancelled():
+                sd.stop()
             sd.wait()
             return None
 
@@ -105,7 +119,8 @@ class Speaker:
         """Speak a complete piece of text. Returns captured audio if you interrupted."""
         return self.speak_stream(iter([text]), interruptible, filler=False)
 
-    def speak_stream(self, token_stream, interruptible=True, on_first_audio=None, filler=True):
+    def speak_stream(self, token_stream, interruptible=True, on_first_audio=None, filler=True,
+                     cancelled=lambda: False):
         """Speak text as it streams in. Returns captured audio if you interrupted, else None."""
         if self.engine:                               # Windows voice can't stream
             text = speakable("".join(token_stream))
@@ -137,14 +152,22 @@ class Speaker:
         threading.Thread(target=producer, daemon=True).start()
 
         first, filled = True, not (filler and self.fillers)
+        fill_at = time.time() + FILLER_DELAY
         while True:
+            if cancelled():
+                stop.set()
+                while q.get() is not None:
+                    pass
+                return None
             try:
-                item = q.get(timeout=None if filled else FILLER_DELAY)
+                item = q.get(timeout=0.1 if filled else min(0.1, max(fill_at - time.time(), 0.001)))
             except queue.Empty:                   # answer is slow - acknowledge first
+                if filled or time.time() < fill_at:
+                    continue
                 filled = True
                 if on_first_audio:
                     on_first_audio()
-                self._play(*random.choice(self.fillers), interruptible=False)
+                self._play(*random.choice(self.fillers), interruptible=False, cancelled=cancelled)
                 continue
             filled = True
             if item is None:
@@ -152,7 +175,7 @@ class Speaker:
             if first and on_first_audio:
                 on_first_audio()
             first = False
-            captured = self._play(*item, interruptible)
+            captured = self._play(*item, interruptible, cancelled)
             if captured:
                 stop.set()
                 while q.get() is not None:        # let the producer finish cleanly

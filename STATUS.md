@@ -53,5 +53,14 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - Restored the "type ... into ..." code path, which was in this file but missing from the code.
 - Tests: `python -m unittest tests.test_brain tests.test_voice tests.test_skills`
 
+## Chat window
+- Left-click the orb, tray > Chat, or Ctrl+Alt+I (`IRIS_CHAT_HOTKEY`). `chat_window.py` (Tkinter), `chat_format.py` (markdown and maths), `session.py` (the path shared with voice).
+- Works with no mic, and carries on if the mic is unplugged (checks every 3 s for a new one).
+- Stop button, Confirm / Cancel, speaker toggle; size, position and toggle saved in `memory/ui.json`.
+- Starts Ollama itself if it isn't running.
+- "Press enter" / "press ctrl+s" are handled in code (`skills/keys.py`); the 8B model claimed them without doing them. Failed claims are removed from her history so she stops copying them.
+- Not yet tried by hand: unplugging a real mic, a full-screen game, 150% / 200% scaling, typing into a real document from the chat.
+- Tests: add `tests.test_chat` to the command above.
+
 ## Next up
-Chat window, new icon, orb redesign. Then a replay test of real past commands.
+New icon (options drawn, waiting for a pick), orb redesign. Then a replay test of real past commands.

@@ -219,6 +219,7 @@ class Honesty(Base):
     def test_claims(self):
         for ask, reply in [("can we turn it down", "Turning the volume down to 50 percent."),
                            ("turn it down", "Volume set to 50%."), ("make things calmer", "I\u2019ve dimmed the screen brightness."),
+                           ("press enter", "Enter pressed."), ("yes", "Done."),
                            ("type that", "I\u2019ve typed it in the chat."),
                            ("type that", "Got it.  \n*Lowkey.*  \nTyped. Let me know."),
                            ("open YouTube", "YouTube\u2019s open in Chrome, sir.")]:
@@ -232,10 +233,14 @@ class Honesty(Base):
         self.replies = [sse([TEXT("Volume set to 50%.")]), sse([TEXT("I\u2019ve turned it down.")])]
         self.assertTrue(self.brain.chat("make things calmer").endswith("I haven't done that. Nothing happened."))
         self.assertEqual(len(self.requests), 2)
+        self.assertNotIn("50%", json.dumps(self.brain.history))          # or a small model starts copying it
+        self.assertEqual([m["role"] for m in self.brain.history], ["user", "assistant"])
 
     def test_retry_that_admits_it_is_left_alone(self):
         self.replies = [sse([TEXT("Volume set to 50%.")]), sse([TEXT("I can't do that yet.")])]
         self.assertTrue(self.brain.chat("make things calmer").endswith("I can't do that yet."))
+        self.assertNotIn("50%", json.dumps([m["content"] for m in self.brain.history], default=str))
+        self.assertEqual([m["role"] for m in self.brain.history], ["user", "assistant"])
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import config
 
 DB_PATH = config.MEMORY_DIR / "activity.db"
 INTERVAL = 15                     # seconds between samples
+CHAT_TITLE = "Iris chat"          # her own window
 IDLE_AFTER = 300                  # no keyboard/mouse for 5 min = idle
 IGNORE_APPS = {a.strip().lower() for a in os.getenv("IRIS_ACTIVITY_IGNORE", "").split(",") if a.strip()}
 PRIVATE = re.compile(r"InPrivate|Incognito|Private Browsing", re.IGNORECASE)
@@ -45,11 +46,11 @@ def _idle_seconds() -> float:
     return (ctypes.windll.kernel32.GetTickCount() - lii.dwTime) / 1000
 
 
-def _foreground():
-    """(app_name, window_title) of the window in front."""
+def _foreground(hwnd: int | None = None):
+    """(app_name, window_title) of a window, by default the one in front."""
     from ctypes import wintypes
     user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-    hwnd = user32.GetForegroundWindow()
+    hwnd = ctypes.c_void_p(hwnd or user32.GetForegroundWindow())
     n = user32.GetWindowTextLengthW(hwnd)
     buf = ctypes.create_unicode_buffer(n + 1)
     user32.GetWindowTextW(hwnd, buf, n + 1)
@@ -114,7 +115,8 @@ def run_forever(log=print):
                 record("idle", "")
             else:
                 app, title = _foreground()
-                record(app, clean_title(app, title))
+                if title != CHAT_TITLE:                   # typing to Iris isn't what he's working on
+                    record(app, clean_title(app, title))
         except Exception as e:
             log(f"[activity] error: {e}")
         time.sleep(INTERVAL)

@@ -7,7 +7,7 @@ import re
 import sys
 
 import models
-from . import tool
+from . import tool, window
 
 MAX_SIDE = int(os.getenv("IRIS_SCREEN_MAX", "1920"))     # screenshot is shrunk to this many pixels
 
@@ -24,7 +24,7 @@ def active_window():
         return "", 0, 0
     from ctypes import wintypes
     user32 = ctypes.windll.user32
-    hwnd = user32.GetForegroundWindow()
+    hwnd = ctypes.c_void_p(window.target() or user32.GetForegroundWindow())
     n = user32.GetWindowTextLengthW(hwnd)
     buf = ctypes.create_unicode_buffer(n + 1)
     user32.GetWindowTextW(hwnd, buf, n + 1)

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import urllib.request
 
 import config
@@ -26,6 +27,34 @@ def _ollama_host() -> str | None:
 
 def _local_models() -> list[str]:
     return list(dict.fromkeys(s.model for s in _local_slots()))
+
+
+def reachable(timeout: float = 1.0) -> bool:
+    try:
+        urllib.request.urlopen((_ollama_host() or models.OLLAMA_URL) + "/api/version", timeout=timeout).read()
+        return True
+    except Exception:
+        return False
+
+
+def start(cancel=None, wait: float = 25.0) -> bool:
+    """Start Ollama hidden and wait until it answers. It keeps running after Iris quits, like the normal app."""
+    if reachable():
+        return True
+    exe = shutil.which("ollama") or os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
+    try:
+        subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError as e:
+        config.log(f"[ollama] couldn't start: {e}")
+        return False
+    config.log("[ollama] wasn't running; started it")
+    end = time.time() + wait
+    while time.time() < end and not (cancel is not None and cancel.is_set()):
+        if reachable():
+            return True
+        time.sleep(0.3)
+    return False
 
 
 def unload_models(timeout: float = 3.0) -> list[str]:

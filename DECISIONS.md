@@ -13,7 +13,7 @@
 | "Type / write / insert ... into ..." handled in code (generate text, then paste) | The 8B model wrote long text into its spoken reply instead of calling type_text. |
 | Action-claim checker in `brain.py` | 8B model says "I've typed it" without calling a tool. |
 | Typing uses clipboard paste (Ctrl+V) and restores the clipboard | Fast and handles any symbols. Refuses if the active window is the terminal. |
-| Enter-type keys need `confirmed=true`; never sends/submits without asking | Safety. |
+| Enter-type keys are held in code (`tools/confirm.py`) until he says or clicks yes; an unanswered one expires after 60 s, and anything other than yes drops it | Safety. The model used to set `confirmed=true` itself, so it could approve its own request. |
 | No game input in Valorant, Overwatch 2, Fortnite, Rocket League etc. | Anti-cheat could ban his account. |
 | Barge-in needs 0.5 s of speech at 2x the background level | 0.3 s made typing/coughs interrupt her. |
 | Activity tracker is a separate process with a single-instance lock (port 47821) | Records even when Iris is closed; Iris only tracks if the standalone tracker isn't running. |
@@ -40,3 +40,9 @@
 | She never says "Iris" or "wake up" aloud in fixed lines | The mic hears them and she wakes or answers herself. |
 | Echo check needs her words AND speech starting within 0.3 s of hers | He may repeat a phrase she suggested; that's a real request. |
 | Typing by code skips questions, and never runs from the phone | "How do I write a loop" must not paste into his document. |
+| Voice and the chat window share one path (`session.py`), one request at a time; typing interrupts her | One history, one set of rules, and she never talks over herself. |
+| Typed messages have the same permissions as voice. Pressing Enter in the chat box is never a yes for another app | He's at the PC. Telegram restrictions apply only to `remote=True`. |
+| Typed messages carry a "this is read, not heard" note instead of a different system prompt | A second system prompt would make Ollama re-read everything and slow the next spoken reply. |
+| Hands and screenshots use the last window that wasn't Iris (`tools/window.py`) | Her chat window is in front while he types, so "type this here" would paste into the chat box. |
+| The orb stays visible (dim) when idle and takes clicks; subtitles still let clicks through; both the orb and pop-ups stay out of full-screen apps | Left-click opens the chat, and a game must never lose focus. |
+| Formulae in the chat are Unicode (x², ∫, √) | Needs no extra package; typeset maths would mean adding matplotlib. |

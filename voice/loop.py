@@ -1,22 +1,26 @@
 """The voice conversation loop, separated from how it's displayed.
 Any UI (terminal, overlay orb) passes an object with these methods:
-    state(name)        "loading" | "idle" | "listening" | "thinking" | "speaking" | "asleep"
-    heard(text)        what he said
-    reply_start()      Iris is about to answer
-    reply_piece(text)  a streamed piece of her answer
-    log(msg)           status / latency lines
+    state(name)        "loading" | "idle" | "listening" | "thinking" | "speaking" | "asleep" | "no mic"
+    heard(text, typed)   what he said or typed
+    reply_start(typed)   Iris is about to answer
+    reply_piece(text)    a streamed piece of her answer
+    busy(on)             a request is running (it can be stopped)
+    confirm(question)    she needs a yes or no; None when nothing is waiting
+    notice(text)         something he should know, in plain words
+    log(msg)             status / latency lines
+Requests themselves are answered in session.py, shared with the chat window.
 """
 import os
 import re
 import time
 
-import anthropic
-
 import config
 import skills.timers
 from brain import Brain
+from session import Session
+from tools import confirm
 from . import intent
-from .mic import SAMPLE_RATE, SILENCE_END, calibrate, record_utterance
+from .mic import SAMPLE_RATE, SILENCE_END, MicLost, calibrate, find_mic, record_utterance
 from .stt import load_whisper, transcribe
 from .tts import Speaker
 
@@ -28,140 +32,164 @@ WAKE = re.compile(r"\b(?:hey|hi|ok|okay|yo)?[\s,]*\b(iris|irus|iras|irish|eyeris
 WAKE_UP = re.compile(r"\b(wake up|start listening)\b", re.IGNORECASE)
 
 
+MIC_CHECK_SECONDS = 3            # how often to look for a microphone when there isn't one
+
+
 class VoiceLoop:
     def __init__(self, ui):
         self.ui = ui
         self.asleep = False
         self.running = True
-        self.last_reply, self.spoke_until = "", 0.0      # to recognise her own voice in the mic
+        self.mic = True
+        self.session = Session(ui, on_quit=self.quit, on_sleep=lambda on: self.set_asleep(on, announce=False),
+                               rest=self.rest)
 
     # ---------- helpers ----------
+    def quit(self):
+        self.running = False
+
+    def rest(self) -> str:
+        """The state to show when nothing's happening."""
+        return "asleep" if self.asleep else ("idle" if self.mic else "no mic")
+
     def _say(self, text):
+        s = self.session
         self.ui.state("speaking")
         self.ui.reply_start()
         self.ui.reply_piece(text)
-        self.speaker.say(text, interruptible=False)
-        self.last_reply, self.spoke_until = text, time.time()
+        s.speaker.say(text, interruptible=False)
+        s.last_reply, s.spoke_until = text, time.time()
 
     def _ring(self, text):
         """A timer finished (runs on the timer's thread). Beep, then say it, even if she's asleep."""
         config.log(f"[timer] {text}")
         skills.timers._beep()
         self._say(text)
-        self.ui.state("asleep" if self.asleep else "idle")
+        self.ui.state(self.rest())
 
     def set_asleep(self, asleep: bool, announce=True):
         self.asleep = asleep
         if announce:
             self._say("Going quiet. Wake me when you need me." if asleep else "I'm back.")
-        self.ui.state("asleep" if asleep else "idle")
+        self.ui.state(self.rest())
 
     # ---------- startup ----------
     def setup(self):
+        s = self.session
         self.ui.state("loading")
         self.ui.log("Loading...")
-        self.iris = Brain()
+        s.brain = Brain()
         self.whisper = load_whisper()
-        self.speaker = Speaker()
+        s.speaker = Speaker()
         self.ui.log("Loading brain onto GPU...")
-        self.iris.warm_up(voice=True)
+        s.brain.warm_up(voice=True)
         self.ui.log("Calibrating mic - stay quiet for a second...")
-        calibrate()
+        try:
+            calibrate()
+        except MicLost as e:
+            self.mic = False
+            self.ui.log(f"[mic] none found: {e}")
         skills.timers.on_ring = self._ring
-        self._say("I'm online.")           # never her own name: the mic would hear it and wake her
+        s.ready.set()                             # typed messages can run from here on
+        if self.mic:
+            self._say("I'm online.")              # never her own name: the mic would hear it and wake her
+        else:
+            self.ui.state("no mic")
+            self.ui.notice("No mic found, type to me instead.")
         skills.timers.restore()                   # timers from before a restart; says any she missed
-        self.ui.state("idle")
+        self.ui.state(self.rest())
         self.ui.log('Listening. Say "Iris, ..."')
+
+    # ---------- microphone comes and goes ----------
+    def _wait_for_mic(self):
+        """No mic: typing still works. Come back here until one turns up."""
+        while self.running:
+            if find_mic():
+                try:
+                    calibrate()
+                except MicLost:
+                    pass
+                else:
+                    self.mic = True
+                    self.ui.log("[mic] found")
+                    self.ui.notice("Mic's back. I'm listening again.")
+                    self.ui.state(self.rest())
+                    return
+            time.sleep(MIC_CHECK_SECONDS)
 
     # ---------- main loop ----------
     def run(self):
-        follow_up, prefix = False, None
+        self.follow_up, self.prefix = False, None
         while self.running:
-            self.ui.state("asleep" if self.asleep else ("listening" if follow_up or prefix else "idle"))
-            audio = record_utterance(start_timeout=FOLLOW_UP_SECONDS if follow_up and not prefix else None,
-                                     prefix=prefix)
-            interrupting, prefix = prefix is not None, None
-            t_heard = time.time()
-            text = transcribe(self.whisper, audio)
-            if not text:
-                follow_up = False
+            if not self.mic:
+                self._wait_for_mic()
                 continue
+            try:
+                self._listen_once()
+            except MicLost as e:
+                self.mic, self.follow_up, self.prefix = False, False, None
+                self.ui.log(f"[mic] lost: {e}")
+                self.ui.state(self.rest())
+                self.ui.notice("I've lost the mic. You can type to me until it's back.")
 
-            gap = 0 if interrupting else t_heard - len(audio) / SAMPLE_RATE - self.spoke_until
-            if intent.is_echo(text, self.last_reply, gap):
-                self.ui.log(f"[ignored] her own voice: {text!r}")
-                continue
+    def _listen_once(self):
+        s = self.session
+        follow_up, prefix = self.follow_up, self.prefix
+        self.follow_up, self.prefix = False, None
+        if not s.current:
+            self.ui.state("listening" if (follow_up or prefix) and not self.asleep else self.rest())
+        audio = record_utterance(start_timeout=FOLLOW_UP_SECONDS if follow_up and not prefix else None,
+                                 prefix=prefix)
+        t_heard = time.time()
+        text = transcribe(self.whisper, audio)
+        if not text or not self.running:
+            return
 
-            # --- is this meant for Iris? ---
-            if follow_up:
-                if not self.asleep and not WAKE.search(text) and intent.is_filler(text, self.last_reply):
-                    self.ui.log(f"[ignored] filler: {text!r}")
-                    follow_up = False
-                    continue
-                command = WAKE.sub("", text, count=1).strip(" ,.!?") if WAKE.match(text) else text
-            else:
-                m = WAKE.search(text)
-                if not m:
-                    continue
-                command = (text[:m.start()] + " " + text[m.end():]).strip(" ,.!?")
-            follow_up = False
+        gap = 0 if prefix else t_heard - len(audio) / SAMPLE_RATE - s.spoke_until
+        if intent.is_echo(text, s.last_reply, gap):
+            self.ui.log(f"[ignored] her own voice: {text!r}")
+            return
+        # reading a typed reply aloud: the mic hears all of it, so only his "Iris, ..." counts
+        if (s.speaking or gap < 0) and not prefix and not WAKE.search(text):
+            return
 
-            if self.asleep:
-                if WAKE_UP.search(text):
-                    self.ui.heard(text)
-                    self.set_asleep(False)
-                continue
-            self.ui.heard(text)
+        # --- is this meant for Iris? ---
+        if follow_up or prefix:
+            if not self.asleep and not WAKE.search(text) and not confirm.pending() \
+                    and intent.is_filler(text, s.last_reply):
+                self.ui.log(f"[ignored] filler: {text!r}")
+                return
+            command = WAKE.sub("", text, count=1).strip(" ,.!?") if WAKE.match(text) else text
+        else:
+            m = WAKE.search(text)
+            if not m:
+                return
+            command = (text[:m.start()] + " " + text[m.end():]).strip(" ,.!?")
 
-            if not command:                       # just "Iris" -> ask what he wants
-                self._say("Yes?")
-                self.ui.state("listening")
-                command = transcribe(self.whisper, record_utterance(start_timeout=6))
-                if not command:
-                    continue
-                self.ui.heard(command)
-                command = WAKE.sub(" ", command).strip(" ,.!?")
+        if self.asleep:
+            if WAKE_UP.search(text):
+                self.ui.heard(text)
+                self.set_asleep(False)
+            return
 
-            if intent.wants_quit(command):
-                self._say("Powering down.")
-                self.running = False
-                break
-            if intent.wants_sleep(command):
-                self.set_asleep(True)
-                continue
+        if not command:                       # just "Iris" -> ask what he wants
+            self._say("Yes?")
+            self.ui.state("listening")
+            command = transcribe(self.whisper, record_utterance(start_timeout=6))
+            command = WAKE.sub(" ", command).strip(" ,.!?")
+            if not command:
+                return
 
-            # --- think and speak (streamed) ---
-            self.ui.state("thinking")
-            self.ui.reply_start()
-            t_ask = time.time()
-            first_sound, first_token, pieces = {}, {}, []
-
-            def tokens():
-                gen = self.iris.chat_stream(command, voice=True)
-                try:
-                    for piece in gen:
-                        first_token.setdefault("t", time.time())
-                        pieces.append(piece)
-                        self.ui.reply_piece(piece)
-                        yield piece
-                except anthropic.APIError as e:
-                    msg = f"Error talking to the brain: {e}"
-                    self.ui.reply_piece(msg)
-                    yield msg
-                finally:
-                    gen.close()
-
-            def started_talking():
-                first_sound.setdefault("t", time.time())
-                self.ui.state("speaking")
-
-            captured = self.speaker.speak_stream(tokens(), on_first_audio=started_talking)
-            now = time.time()
-            self.last_reply, self.spoke_until = "".join(pieces), now
-            self.ui.log(f"[latency] pause {SILENCE_END:.1f}s | speech-to-text {t_ask - t_heard:.2f}s | "
-                        f"brain first word {first_token.get('t', now) - t_ask:.2f}s | "
-                        f"she started talking {first_sound.get('t', now) - t_heard + SILENCE_END:.2f}s after you stopped")
-            if captured:                          # you talked over her
-                self.ui.log("(interrupted)")
-                prefix = captured
-            follow_up = True
+        # --- think and speak (streamed) ---
+        t_ask = time.time()
+        first_sound, first_token = {}, {}
+        captured = s.run(command, on_first_audio=lambda: first_sound.setdefault("t", time.time()),
+                         first_piece=lambda: first_token.setdefault("t", time.time()))
+        now = time.time()
+        self.ui.log(f"[latency] pause {SILENCE_END:.1f}s | speech-to-text {t_ask - t_heard:.2f}s | "
+                    f"brain first word {first_token.get('t', now) - t_ask:.2f}s | "
+                    f"she started talking {first_sound.get('t', now) - t_heard + SILENCE_END:.2f}s after you stopped")
+        if captured:                          # you talked over her
+            self.ui.log("(interrupted)")
+            self.prefix = captured
+        self.follow_up = not self.asleep

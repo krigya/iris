@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from . import tool
+from . import confirm, tool, window
 
 # ---------------------------------------------------------------- low-level input (Windows SendInput)
 _LONG, _DWORD, _WORD, _PTR = ctypes.c_long, ctypes.c_uint32, ctypes.c_uint16, ctypes.c_size_t
@@ -97,7 +97,7 @@ def _set_clip(text):
 
 def _where() -> tuple[str, str]:
     from memory.activity import _foreground, clean_title
-    app, title = _foreground()
+    app, title = _foreground(window.target() or None)      # never Iris's own chat window
     return app, clean_title(app, title)
 
 
@@ -107,6 +107,8 @@ def paste_text(text: str) -> str:
         return "Didn't type: the active window is the terminal. Click into the place you want the text first."
     if app.lower() in BLOCKED_GAMES:
         return f"Didn't type: {app} has anti-cheat and simulated input could get his account banned."
+    if not window.activate():
+        return "Didn't type: I can't tell which window you mean. Click where you want the text, then ask again."
     try:
         old = _get_clip()
     except Exception:
@@ -163,19 +165,24 @@ CONFIRM_KEYS = ("enter", "return")
 @tool(
     "press_keys",
     "Press a keyboard shortcut in his active window, e.g. 'ctrl+s', 'ctrl+z', 'ctrl+b', 'alt+tab', 'ctrl+shift+t', "
-    "'backspace', 'tab'. Anything with Enter (sending/submitting) needs confirmed=true, which you may ONLY set after "
-    "asking him and hearing yes.",
+    "'backspace', 'tab'. Anything with Enter (sending/submitting) is held until he says yes.",
     {
         "keys": {"type": "string", "description": "e.g. 'ctrl+s'. Several in a row: separate with commas."},
-        "confirmed": {"type": "boolean", "description": "He explicitly said yes to pressing Enter."},
     },
     ["keys"],
 )
-def press_keys(keys: str, confirmed: bool = False):
+def press_keys(keys: str):
     combos = [k.strip().lower() for k in keys.split(",") if k.strip()]
-    if any(any(c in combo for c in CONFIRM_KEYS) for combo in combos) and not confirmed:
-        return "Not pressed: Enter can send or submit things. Ask him to confirm first."
     app, title = _where()
+    hwnd = window.target()
+    if any(any(c in combo for c in CONFIRM_KEYS) for combo in combos):
+        return confirm.ask(f"Press {', '.join(combos)} in {app}?", lambda: _press(combos, app, hwnd))
+    return _press(combos, app, hwnd)
+
+
+def _press(combos: list[str], app: str, hwnd: int) -> str:
+    if not window.activate(hwnd):                            # the same window he was asked about, or nothing
+        return f"Didn't press anything: {app} isn't there any more."
     for combo in combos:
         hotkey(combo)
         time.sleep(0.08)

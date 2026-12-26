@@ -8,10 +8,19 @@ class ConsoleUI:
     def state(self, name):
         pass
 
-    def heard(self, text):
+    def heard(self, text, typed=False):
         print(f"\nYou: {text}")
 
-    def reply_start(self):
+    def busy(self, on):
+        pass
+
+    def confirm(self, question):
+        pass
+
+    def notice(self, text):
+        print(f"\n* {text}")
+
+    def reply_start(self, typed=False):
         print("Iris: ", end="", flush=True)
 
     def reply_piece(self, text):

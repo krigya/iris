@@ -36,6 +36,10 @@ def wants_sleep(command: str) -> bool:
     return bool(_SLEEP.fullmatch(skills.normalise(command)))
 
 
+def wants_wake(command: str) -> bool:
+    return skills.normalise(command) in ("wake up", "iris wake up", "wake up iris", "start listening")
+
+
 def is_filler(text: str, last_reply: str = "") -> bool:
     """'Mm-hmm', 'damn', 'alright alright': nothing to answer. 'Yeah' and 'no' do count if she just asked something."""
     t = " ".join(re.findall(r"[a-z0-9'-]+", text.lower().replace("’", "'")))
