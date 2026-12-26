@@ -9,7 +9,7 @@ import config
 import models
 import skills
 from tools import get_schemas, run_tool, screen
-from memory import activity, daily
+from memory import activity, daily, learn, store
 from memory.file_index import start_background_indexer
 from .prompts import build_system_prompt, stamp
 
@@ -118,6 +118,7 @@ class Brain:
         start_background_indexer()
         activity.start_tracker()
         daily.start_diary_writer(fast)
+        learn.start()
 
     # ---------- routing ----------
     def pick_slot(self, text: str, force_deep: bool = False) -> models.Slot:
@@ -140,13 +141,32 @@ class Brain:
     # ---------- memory ----------
     def _trim_history(self):
         """Keep the last N messages, never starting mid tool-exchange."""
-        if len(self.history) <= config.MAX_HISTORY:
+        size = sum(self._size(m) for m in self.history)
+        if len(self.history) <= config.MAX_HISTORY and size <= config.HISTORY_CHARS:
             return
         h = self.history[-config.MAX_HISTORY:]
+        # Over budget: cut well below it, so this happens now and then rather than on every message (each cut makes
+        # the model re-read). What mattered in the old part has been saved by memory/learn.py.
+        while len(h) > 2 and sum(self._size(m) for m in h) > config.HISTORY_CHARS * .6:
+            h.pop(0)
         # must start with a plain user text message (not a tool_result)
         while h and not (h[0]["role"] == "user" and isinstance(h[0]["content"], str)):
             h.pop(0)
         self.history = h
+
+    @staticmethod
+    def _size(msg: dict) -> int:
+        c = msg["content"]
+        if isinstance(c, str):
+            return len(c)
+        return sum(8000 if (b.get("type") if isinstance(b, dict) else b.type) == "image" else len(str(b)) for b in c)
+
+    @staticmethod
+    def _reminders(text: str) -> str:
+        """Older memories that this message is about. Looked up by code, so she needn't think of searching."""
+        shown = store.picture()
+        found = [r for r in store.recall(text, limit=3, chats=False) if r.split("] ", 1)[1] not in shown]
+        return "\n(You remember: " + "; ".join(found) + ")" if found else ""
 
     def _drop_old_screenshots(self):
         """Keep only the newest screenshot in memory - each one is thousands of tokens."""
@@ -308,7 +328,7 @@ class Brain:
         self._tidy_last_turn()
         slot = self.pick_slot(user_text, force_deep)
         content = (stamp(user_text, show_window=False) if SMALL_TALK.fullmatch(user_text.strip().replace("’", "'"))
-                   else stamp(user_text)) + (TYPED_NOTE if typed else "")
+                   else stamp(user_text) + self._reminders(user_text)) + (TYPED_NOTE if typed else "")
         if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
             yield "Let me take a look.\n"
             print("\n[tool] screenshot (automatic)")

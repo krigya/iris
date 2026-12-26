@@ -23,6 +23,7 @@ ORB_IN_GAMES = os.getenv("IRIS_ORB_IN_GAMES", "hide")            # over a full-s
 UI_FILE = MEMORY_DIR / "ui.json"                               # window size, position and the speaker toggle
 
 MAX_TOKENS = 1024
+HISTORY_CHARS = 9000      # ~2,500 tokens of chat: with her instructions, a screenshot and a reply it still fits in 8,192
 MAX_HISTORY = 40          # messages kept in short-term memory
 MAX_TOOL_ROUNDS = 6       # safety cap on tool loops per turn
 

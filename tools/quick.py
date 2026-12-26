@@ -11,7 +11,8 @@ NOT_DONE = "NOT done: that isn't a command I know. Tell him in one sentence that
     "Set, check or cancel a timer; change the volume (whole PC or one app); play, pause or skip music; say what's "
     "playing; lock the PC; press a shortcut. Pass ONE plain command, reworded like these: 'set a timer for 30 seconds', "
     "'cancel the timer', 'how long is left on the timer', 'set the volume to 40', 'turn it down', 'mute discord', "
-    "'pause the music', 'next song', 'lock my pc', 'press ctrl+s'. For several things, call it once for each. "
+    "'pause the music', 'next song', 'lock my pc', 'press ctrl+s'. Also how long he used an app: 'how long did I play rocket league yesterday' "
+    "(or 'on 25 december', 'this week'). For several things, call it once for each. "
     "Then tell him what it returned.",
     {"command": {"type": "string", "description": "The plain command."}},
     ["command"],

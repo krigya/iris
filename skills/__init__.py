@@ -47,12 +47,25 @@ def normalise(text: str) -> str:
     return t
 
 
+_text = ""
+
+
+def original(lowered: str) -> str:
+    """The same words with the capitals he used ("riya" -> "Riya")."""
+    i = re.sub(r"\s+", " ", _text.replace("’", "'")).lower().find(lowered)
+    return re.sub(r"\s+", " ", _text)[i:i + len(lowered)] if i >= 0 else lowered
+
+
 def handle(text: str, remote: bool = False) -> str | None:
     """The skill's reply if one matches the whole request, else None (the brain answers)."""
+    global _text
+    _text = text
     t = normalise(text)
-    if not t or len(t) > 80:                             # long requests are never "simple"
+    if not t or len(t) > 200:
         return None
     for name, pattern, fn in _SKILLS:
+        if len(t) > 80 and name != "remember":           # long requests are never "simple"
+            continue
         m = pattern.fullmatch(t)
         if not m:
             continue
@@ -68,4 +81,4 @@ def handle(text: str, remote: bool = False) -> str | None:
     return None
 
 
-from . import model, clock, timers, media, keys  # noqa: E402,F401  (registration order = priority)
+from . import model, clock, timers, media, keys, usage, remember  # noqa: E402,F401  (registration order = priority)

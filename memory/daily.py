@@ -21,6 +21,8 @@ def log_turn(user: str, reply: str):
     path = CONV_DIR / f"{datetime.now():%Y-%m-%d}.jsonl"
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps({"t": f"{datetime.now():%H:%M}", "you": user, "iris": reply}) + "\n")
+    from . import learn
+    learn.turn_happened()
 
 
 def _conversation_text(day: str, limit: int = 5000) -> str:
@@ -104,7 +106,9 @@ def start_diary_writer(slot):
 
 
 def recent_summaries(n: int = KEEP_DAYS_IN_PROMPT) -> str:
+    """Only the last few days by date. An old entry isn't "recent" just because nothing came after it."""
     if not DAILY_DIR.exists():
         return ""
-    files = sorted(DAILY_DIR.glob("*.md"))[-n:]
+    since = f"{datetime.now() - timedelta(days=n):%Y-%m-%d}"
+    files = [f for f in sorted(DAILY_DIR.glob("*.md")) if f.stem >= since]
     return "\n\n".join(f.read_text(encoding="utf-8").strip() for f in files)

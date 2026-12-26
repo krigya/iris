@@ -74,5 +74,12 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - The orb (`orb.py`) follows the real mic and her real voice (`levels.py`). Drag it anywhere, click it to chat, hover to see what's wrong. Hidden over full-screen apps (`IRIS_ORB_IN_GAMES`). `orb_preview.py` shows every state.
 - Tests: add `tests.test_orb`.
 
+## Memory
+- `memory/memories.md`: one line per thing she knows, readable and editable. The most valuable lines (1,500 characters at most) are in every prompt; the rest, the diary and old chats are found by `recall`.
+- `memory/learn.py`: when a chat goes quiet she suggests what to keep; code only accepts it if it's made of his exact words. "Remember that...", "forget that" and "forget about..." are done in code.
+- App times (`skills/usage.py`) come straight from the activity log, and she says so when nothing was recorded. Rocket League's own logs fill gaps. Controller play and full-screen video no longer count as idle.
+- Old chat is trimmed by size, so it always fits the model's 8,192 tokens.
+- All tests: `python run_tests.py`
+
 ## Next up
 Replay test of real past commands. Then rebuild the Telegram bridge.

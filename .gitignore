@@ -16,3 +16,6 @@ memory/iris.log
 memory/timers.json
 memory/timers.json.tmp
 memory/ui.json
+memory/memories.md
+memory/memories.tmp
+memory/learned.json

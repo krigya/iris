@@ -71,6 +71,7 @@ class Base(unittest.TestCase):
                   mock.patch("config.VISION_MODEL", self.vision), mock.patch("config.log"),
                   mock.patch.object(bb, "start_background_indexer"), mock.patch.object(bb.activity, "start_tracker"),
                   mock.patch.object(bb.daily, "start_diary_writer"), mock.patch.object(bb.daily, "log_turn"),
+                  mock.patch.object(bb.learn, "start"),
                   mock.patch.object(bb, "stamp", lambda t, show_window=True: t if show_window else f"[no window] {t}"), mock.patch.object(bb, "run_tool", tool),
                   mock.patch.object(bb.screen, "capture", lambda: ("Window", "aW1n")),
                   mock.patch("memory.activity.current", lambda: "Notepad: essay"),

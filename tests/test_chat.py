@@ -221,7 +221,7 @@ class StopARealConnection(unittest.TestCase):
         import brain.brain as bb
         with mock.patch("config.BASE_URL", f"http://127.0.0.1:{srv.getsockname()[1]}"), mock.patch("config.log"), \
              mock.patch.object(bb, "start_background_indexer"), mock.patch.object(bb.activity, "start_tracker"), \
-             mock.patch.object(bb.daily, "start_diary_writer"), mock.patch.object(bb.daily, "log_turn"):
+             mock.patch.object(bb.daily, "start_diary_writer"), mock.patch.object(bb.daily, "log_turn"), mock.patch.object(bb.learn, "start"):
             ui = FakeUI()
             s = sess.Session(ui)
             s.brain, s.speaker = bb.Brain(), FakeSpeaker()

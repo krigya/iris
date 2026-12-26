@@ -54,3 +54,6 @@
 | The orb is its own per-pixel transparent window (`UpdateLayeredWindow`), not Tk's one-colour transparency | Smooth edges and soft light on any wallpaper, with no new package. |
 | The brain can use the instant skills through one tool, `quick_command` | Wordings nobody thought of ("buzz me in 5 minutes") used to get "I can't set a timer". One tool with plain commands is easier for the 8B model than a dozen, and the skill code still makes the decisions. |
 | Diary entries only keep names found in that day's data, and nearly empty days are written by code | On 22 Dec the 8B model turned 4 minutes of a game into a project, an assignment and a meeting, then "remembered" them. |
+| The model only suggests memories; code accepts one only if its quote is in his messages and it adds no new detail | A small model invents. A false memory is worse than a missing one, because she repeats it for months. |
+| What she knows in every prompt has a fixed size; everything else is searched | Memory can grow for years without slowing replies or pushing the conversation out of the context window. |
+| Diary entries are "recent" by date, not by position | The 21 Dec entry was read as Christmas Day. |

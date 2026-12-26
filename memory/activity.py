@@ -22,7 +22,7 @@ PRIVATE = re.compile(r"InPrivate|Incognito|Private Browsing", re.IGNORECASE)
 FRIENDLY = {
     "chrome": "Chrome", "msedge": "Edge", "code": "VS Code", "discord": "Discord", "spotify": "Spotify",
     "windowsterminal": "Terminal", "powershell": "PowerShell", "explorer": "File Explorer",
-    "valorant-win64-shipping": "Valorant", "rocketleague": "Rocket League", "overwatch": "Overwatch 2",
+    "valorant-win64-shipping": "Valorant", "rainbowsix": "Rainbow Six", "rocketleague": "Rocket League", "overwatch": "Overwatch 2",
     "osu!": "osu!", "steam": "Steam", "winword": "Word", "excel": "Excel", "powerpnt": "PowerPoint",
     "notepad": "Notepad", "obsidian": "Obsidian", "claude": "Claude", "whatsapp": "WhatsApp",
     "javaw": "Minecraft", "fortniteclient-win64-shipping": "Fortnite",
@@ -85,7 +85,7 @@ def record(app: str, title: str, now: float | None = None):
     """Extend the current session if nothing changed, else start a new one."""
     now = now or time.time()
     con = _connect()
-    last = con.execute("SELECT rowid, end, app, title FROM sessions ORDER BY rowid DESC LIMIT 1").fetchone()
+    last = con.execute("SELECT rowid, end, app, title FROM sessions ORDER BY end DESC LIMIT 1").fetchone()
     if last and last[2] == app and last[3] == title and now - last[1] < INTERVAL * 4:
         con.execute("UPDATE sessions SET end = ? WHERE rowid = ?", (now, last[0]))
     else:
@@ -119,7 +119,9 @@ def run_forever(log=print):
     log("[activity] tracking")
     while True:
         try:
-            if _idle_seconds() > IDLE_AFTER:
+            # a controller or a film doesn't count as keyboard or mouse, but he's still there
+            from tools import window
+            if _idle_seconds() > IDLE_AFTER and not window.full_screen():
                 record("idle", "")
             else:
                 app, title = _foreground()
@@ -134,6 +136,11 @@ def start_tracker():
     """Inside Iris: track in the background unless the standalone tracker already is."""
     if sys.platform != "win32":
         return
+    try:
+        if n := fill_from_rocket_league():
+            config.log(f"[activity] added {n} Rocket League session(s) from its own logs")
+    except Exception as e:
+        config.log(f"[activity] couldn't read Rocket League's logs: {e}")
     threading.Thread(target=run_forever, kwargs={"log": lambda *_: None}, daemon=True).start()
 
 
@@ -151,7 +158,7 @@ def current() -> str:
         title = clean_title(app, title)
     try:
         con = _connect()
-        row = con.execute("SELECT start, end, app, title FROM sessions ORDER BY rowid DESC LIMIT 1").fetchone()
+        row = con.execute("SELECT start, end, app, title FROM sessions ORDER BY end DESC LIMIT 1").fetchone()
         con.close()
     except Exception:
         row = None
@@ -167,6 +174,87 @@ def current() -> str:
 def _fmt(secs: float) -> str:
     m = int(round(secs / 60))
     return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
+def _rows(start: datetime, end: datetime):
+    con = _connect()
+    rows = con.execute("SELECT start, end, app, title FROM sessions WHERE end >= ? AND start <= ? ORDER BY start",
+                       (start.timestamp(), end.timestamp())).fetchall()
+    con.close()
+    s, e = start.timestamp(), end.timestamp()
+    # each sample stands for the time until the next one, but never past the next window he switched to
+    out = []
+    for i, (a, b, app, title) in enumerate(rows):
+        until = min(b + INTERVAL, rows[i + 1][0]) if i + 1 < len(rows) and rows[i + 1][0] >= b else b + INTERVAL
+        a, b = max(a, s), min(until, e)
+        if b > a and not is_shell(app, title):
+            out.append((a, b, _same(app)))
+    return out
+
+
+def _same(app: str) -> str:
+    return "Rainbow Six" if app == "RainbowSix" else app
+
+
+def app_names() -> list[str]:
+    con = _connect()
+    names = {_same(r[0]) for r in con.execute("SELECT DISTINCT app FROM sessions")}
+    con.close()
+    return sorted(names - {"idle", "Unknown"})
+
+
+def runs(app: str, start: datetime, end: datetime) -> list[tuple[float, float]]:
+    """When he was using one app: [(from, to)]. Quick glances elsewhere (under 2 min) don't split a run, but
+    they aren't counted either, so the total comes from pieces, not from first to last."""
+    return _join([(a, b) for a, b, name in _rows(start, end) if name == app])
+
+
+def _join(parts):
+    out = []
+    for a, b in parts:
+        if out and a - out[-1][1] <= 20:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    return out
+
+
+def recorded(start: datetime, end: datetime) -> bool:
+    return bool(_rows(start, end))
+
+
+def totals(start: datetime, end: datetime) -> tuple[list[tuple[str, float]], int]:
+    """([(app, minutes)], most first, and how many different days have any data)."""
+    by, days = defaultdict(float), set()
+    for a, b, app in _rows(start, end):
+        by[app] += (b - a) / 60
+        days.add(datetime.fromtimestamp(a).date())
+    return sorted(by.items(), key=lambda x: -x[1]), len(days)
+
+
+def fill_from_rocket_league(folder=None) -> int:
+    """Rocket League keeps a log per launch. Use them for hours when nothing was recording. Returns how many it added."""
+    from pathlib import Path
+    folders = [Path(folder)] if folder else [Path(os.path.expandvars(p)) / "My Games/Rocket League/TAGame/Logs"
+                                             for p in (r"%OneDrive%\Documents", r"%USERPROFILE%\Documents")]
+    added = 0
+    con = _connect()
+    for log in {f.resolve() for d in folders for f in d.glob("Launch*.log")}:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            m = re.search(r"Log file open, (\d+)/(\d+)/(\d{4}) (\d+):(\d+):(\d+)", f.readline())
+        if not m:
+            continue
+        day, month, year, *clock = map(int, m.groups())
+        began, ended = datetime(year, month, day, *clock).timestamp(), log.stat().st_mtime
+        if not 120 <= ended - began <= 16 * 3600 or time.time() - ended < 120:      # just launching, odd, or still playing
+            continue
+        if con.execute("SELECT 1 FROM sessions WHERE end >= ? AND start <= ? LIMIT 1", (began, ended)).fetchone():
+            continue                                                # she was recording then; trust that
+        con.execute("INSERT INTO sessions VALUES (?,?,?,?)", (began, ended, "Rocket League", "Rocket League (from its own log)"))
+        added += 1
+    con.commit()
+    con.close()
+    return added
 
 
 def minutes(start: datetime, end: datetime) -> float:

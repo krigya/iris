@@ -3,7 +3,6 @@
 import os
 import subprocess
 import webbrowser
-from datetime import datetime
 
 import config
 from . import tool
@@ -11,16 +10,27 @@ from . import tool
 
 @tool(
     "remember",
-    "Save a durable fact about Agastya to long-term memory (deadlines, preferences, people, plans).",
-    {"fact": {"type": "string", "description": "The fact, written as one short sentence."}},
+    "Save something lasting that Agastya just told you (goal, deadline, preference, person, project, event).",
+    {"fact": {"type": "string", "description": "The fact, written as one short sentence. Only what he said."},
+     "kind": {"type": "string", "description": "about, goal, person, likes, project or event."}},
     ["fact"],
 )
-def remember(fact: str):
-    config.NOTES_FILE.parent.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y-%m-%d")
-    with open(config.NOTES_FILE, "a", encoding="utf-8") as f:
-        f.write(f"- [{stamp}] {fact.strip()}\n")
-    return "Saved."
+def remember(fact: str, kind: str = "about"):
+    from memory import store
+    return "Saved." if store.add(fact, kind) else "You already knew that."
+
+
+@tool(
+    "recall",
+    "Search everything you remember: saved memories, your diary and what he said in past chats. Use when he asks "
+    "about something from before ('what did I say about...', 'when did I tell you...', 'do you remember...').",
+    {"query": {"type": "string", "description": "The key words, e.g. 'quantum exam' or 'tutoring'."}},
+    ["query"],
+)
+def recall(query: str):
+    from memory import store
+    found = store.recall(query)
+    return "\n".join(found) if found else "Nothing found. Say you don't have anything about that; don't guess."
 
 
 @tool(

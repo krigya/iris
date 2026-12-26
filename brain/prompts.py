@@ -44,7 +44,9 @@ How you act:
   you, call quick_command straight away. Never tell him to do it himself or to use another app.
 - Small talk ("how are you") gets a short, natural, human reply - no status reports.
 - Only claim what your tools actually report. Never say you did something a tool didn't confirm.
-- You know general knowledge; what you know about HIM is only what's in the profile and notes below."""
+- You know general knowledge; what you know about HIM is only what's below, plus what recall finds.
+- Below is only the most important part of your memory. For anything older, use recall before saying you don't know.
+- For how long he used an app or played a game, use quick_command. NEVER work it out from the diary."""
 
 
 def _read(path):
@@ -57,12 +59,13 @@ def _read(path):
 def build_system_prompt() -> str:
     """Kept identical between messages so the model can reuse its cache (no clock in here)."""
     profile = _read(config.PROFILE_FILE) or "(empty)"
-    notes = _read(config.NOTES_FILE) or "(none yet)"
+    from memory import learn, store
+    known = "\n".join([store.picture()] + [f"- {h}" for h in learn.habits()]).strip() or "(nothing yet)"
     diary = recent_summaries() or "(none yet)"
     return (
         f"{PERSONALITY}\n\n"
         f"<profile>\n{profile}\n</profile>\n\n"
-        f"<notes>\n{notes}\n</notes>\n\n"
+        f"<what_you_know_about_him>\n{known}\n</what_you_know_about_him>\n\n"
         f"<your_diary_of_recent_days>\n{diary}\n</your_diary_of_recent_days>"
     )
 
