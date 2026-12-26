@@ -439,6 +439,9 @@ class ChatWindow:
                     longest = max(self.fonts["body"].measure(ln) for ln in msg.text.split("\n"))
                     msg.w = min(longest + 4, int(full * 0.8) - 2 * pad)
                 c.itemconfig(msg.box_id, width=msg.w)
+                if msg.box.winfo_width() != msg.w:
+                    # a canvas only resizes what's in view, so bring one pixel of it into view to measure it
+                    c.coords(msg.box_id, c.canvasx(0), c.canvasy(c.winfo_height() - 1))
                 msg.box.update_idletasks()
                 h = msg.box.count("1.0", "end", "update", "ypixels")
                 msg.h = max((h[0] if isinstance(h, tuple) else h) or 0, self.fonts["body"].metrics("linespace"))

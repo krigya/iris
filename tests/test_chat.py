@@ -393,6 +393,26 @@ class Window(unittest.TestCase):
         self.assertEqual(E("one two", ["<Control-BackSpace>", "<Control-z>"]).replace("|", ""), "one two")
         self.assertEqual(E("one two", ["<Control-k>", "<Control-h>", "<Control-d>"], "1.0"), "|one two")
 
+    def test_bubbles_fit_their_text(self):
+        """Once the chat was scrolled, new messages were measured one letter wide, leaving a tall empty bubble."""
+        self.chat.win.attributes("-alpha", 0.0)
+        self.chat.win.deiconify()
+        self.chat.win.update()
+        for n in range(12):
+            for kind, val in (("heard", f"message number {n} please"), ("reply_start", True),
+                              ("piece", "A reply that takes a few lines. " * 8), ("busy", False)):
+                self.chat.handle(kind, val)
+            self.chat.tick()
+            self.chat.win.update()
+        line = self.chat.fonts["body"].metrics("linespace")
+        self.assertEqual([m.h // line for m in self.chat.messages if m.who == "you"], [1] * 12)
+        self.chat.win.geometry("700x500")                  # resizing measures everything again
+        self.chat.win.update()
+        self.chat._layout(everything=True)
+        self.assertEqual([m.h // line for m in self.chat.messages if m.who == "you"], [1] * 12)
+        heights = {m.h for m in self.chat.messages if m.who == "iris"}
+        self.assertEqual(len(heights), 1, heights)
+
     def test_pinned_by_default_and_remembered(self):
         self.assertEqual(self.chat.win.attributes("-topmost"), 1)
         self.chat.stay_on_top(False)                       # a full-screen game is in front
