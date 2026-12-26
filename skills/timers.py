@@ -224,9 +224,9 @@ def running() -> list[tuple[int, dict]]:
 _T = r"(?:timer|countdown)"
 
 
-@skill(rf"(?:set|start|put on|make|create|add)(?: me)?(?: a| an| another)?(?: new)? {_T} (?:for|of|on) (?P<d>{DURATION})|"
-       rf"(?:set|start|put on|make|create|add)(?: me)?(?: a| an| another)? (?P<d2>{DURATION}) {_T}|"
-       rf"(?P<d3>{DURATION}) {_T}|{_T} (?:for )?(?P<d4>{DURATION})")
+@skill(rf"(?:(?:set|start|put|do|run|give|get|make|create|add|begin)(?: up| on)?(?: me)?|i need|i want)(?: a| an| another)?(?: new)? {_T}(?: on)? (?:for|of|on) (?P<d>{DURATION})|"
+       rf"(?:(?:set|start|put|do|run|give|get|make|create|add|begin)(?: up| on)?(?: me)?|i need|i want)(?: a| an| another)? (?P<d2>{DURATION}) {_T}|"
+       rf"(?P<d3>{DURATION}) {_T}|(?:an? )?{_T} (?:for )?(?P<d4>{DURATION})")
 def set_timer(m, remote):
     text = next(g for g in (m.group("d"), m.group("d2"), m.group("d3"), m.group("d4")) if g)
     seconds = parse_duration(text)

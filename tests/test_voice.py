@@ -135,5 +135,24 @@ class RealVolumeRequests(SkillBase):
         self.assertIsNotNone(skills.handle("kill the music"))
 
 
+class TypedTimers(SkillBase):
+    """26 Dec: "Hi, can u put a 30s timer" reached the brain, which said she couldn't."""
+
+    def test_texting_style(self):
+        for t, secs in {"Hi, can u put a 30s timer": 30, "set 5 min timer pls": 300, "gimme a 10m timer": 600,
+                        "can u put a timer on for 2 mins": 120, "i need a 45 second timer": 45, "timer 90s": 90,
+                        "can i have a timer for an hour": 3600, "set a timer for 1h 30m plz": 5400}.items():
+            self.assertTrue((skills.handle(t) or "").startswith("Timer set for "), t)
+            self.assertEqual(skills.timers.running()[0][1]["seconds"], secs, t)
+            skills.handle("cancel the timer")
+        self.audio.ok = True
+        self.assertIn("percent", skills.handle("whats the vol"))
+        self.assertIn("down", skills.handle("this is way too noisy, sort it out"))
+        self.assertEqual(skills.handle("skip this rubbish song"), "Skipped.")
+        for t in ("skip this lecture", "skip the gym", "skip this question"):
+            self.assertIsNone(skills.handle(t), t)
+        self.assertIsNone(skills.handle("put a book on hold"))
+
+
 if __name__ == "__main__":
     unittest.main()

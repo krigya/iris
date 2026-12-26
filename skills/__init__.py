@@ -18,9 +18,16 @@ last = {"name": None, "time": 0.0}          # the most recent skill, for "a bit 
 
 # Polite wrappers that don't change the meaning ("Hey, could you please tell me what time it is?")
 _LEAD = re.compile(r"^(?:(?:hey|hi|ok|okay|so|um+|uh+|right|and|also|please|"
-                   r"can you|could you|can we|could we|let's|just|would you|will you|can i get|tell me|quickly)\b[\s,]*)+", re.IGNORECASE)
+                   r"can you|could you|can we|could we|let's|just|would you|will you|can i get|can i have|could i have|i need you to|i want you to|tell me|quickly)\b[\s,]*)+", re.IGNORECASE)
 _TAIL = re.compile(r"[\s,]*\b(?:please|for me|thanks|thank you|mate|now|right now|real quick|quickly)$",
                    re.IGNORECASE)
+
+
+# How people type: "can u set a 30s timer pls"
+_TEXTING = {"u": "you", "ur": "your", "pls": "please", "plz": "please", "thx": "thanks", "ty": "thanks", "whats": "what's",
+            "wats": "what's", "hows": "how's", "gimme": "give me", "lemme": "let me", "cud": "could", "wud": "would",
+            "cant": "can't", "vol": "volume", "rn": "right now"}
+_TEXTING_RE = re.compile(r"\b(?:" + "|".join(_TEXTING) + r")\b(?!')")
 
 
 def skill(pattern: str):
@@ -33,6 +40,7 @@ def skill(pattern: str):
 def normalise(text: str) -> str:
     t = re.sub(r"\s+", " ", text.strip().lower().replace("’", "'"))
     t = t.strip(" ,.!?")
+    t = _TEXTING_RE.sub(lambda m: _TEXTING[m[0]], t)
     t = re.sub(r"\b(?:main|master|system|pc)(?: system)? volume\b", "volume", t)
     for _ in range(3):                                   # "okay, please, can you ..."
         t = _TAIL.sub("", _LEAD.sub("", t)).strip(" ,.!?")

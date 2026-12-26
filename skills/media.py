@@ -290,7 +290,7 @@ def _step_size(text: str, follow_up: bool) -> int:
 @skill(rf"(?:turn|put|bring|crank|knock)(?: {_THING})? (?P<dir>up|down)(?: {_THING})?{_BIT}(?: more)?|"
        rf"(?:the )?(?:volume|sound) (?P<dir2>up|down){_BIT}|"
        rf"(?:make (?:it|{_APP}) |go )?{_HOW}(?P<dir3>louder|quieter|softer)(?: please)?|"
-       rf"(?:it's|it is|that's|this is|the (?:music|volume) is) (?:way |far |a (?:bit|little) |much )?too (?P<dir5>loud|quiet)|"
+       rf"(?:it's|it is|that's|this is|the (?:music|volume) is) (?:way |far |a (?:bit|little) |much )?too (?P<dir5>loud|noisy|quiet)(?:,? (?:sort|fix) it(?: out)?)?|"
        rf"{_APP} {_HOW}(?P<dir4>louder|quieter|softer|up|down)|"
        rf"(?:lower|raise|increase|decrease|reduce)(?: {_THING}){_BIT}|"
        rf"(?P<more>(?:a (?:bit|little|lot|touch|tad) |slightly |even |)more|again|(?:a bit|a little) more)")
@@ -306,7 +306,7 @@ def volume_step(m, remote):
         word = g.get("dir") or g.get("dir2") or g.get("dir3") or g.get("dir4") or text
         direction = "up" if re.search(r"\b(up|louder|raise|increase)\b", word) else "down"
         if g.get("dir5"):
-            direction = "down" if g["dir5"] == "loud" else "up"
+            direction = "down" if g["dir5"] != "quiet" else "up"
         app = next((a for a in APPS if re.search(rf"\b{a}\b", text)), None)
     if (why := _blocked(remote)):
         return why
@@ -455,7 +455,7 @@ def play_pause(m, remote):
     return "Paused." if want_pause else "Playing."
 
 
-@skill(r"skip(?: (?:this|the|that))?(?: song| track| one| video)?|(?:play the |go to the )?next (?:song|track|video)")
+@skill(r"skip(?: (?:this|the|that))?(?: [a-z]+)? (?:song|track|one|video)|skip(?: this| that| it)?|(?:play the |go to the )?next (?:song|track|video)")
 def next_track(m, remote):
     if (why := _blocked(remote)):
         return why

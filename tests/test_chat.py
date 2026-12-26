@@ -106,6 +106,33 @@ class Typed(Base):
         self.assertNotIn("Error", out)
 
 
+class OddWording(Base):
+    """Anything the skills don't recognise: the brain rewords it and the same code does it."""
+
+    def ask(self, command, remote=False):
+        from tools.quick import quick_command
+        self.replies = [sse([TOOL("quick_command", command=command)], "tool_use"), sse([TEXT("All set.")])]
+        self.results = []
+        with mock.patch("brain.brain.run_tool", lambda n, a: self.results.append(quick_command(**a)) or self.results[-1]), \
+             mock.patch("skills.timers.start") as start, mock.patch("skills.timers.running", return_value=[(1, {})]), \
+             mock.patch("skills.media._press") as press:
+            self.brain.chat("half a minute on the clock, go", remote=remote)
+        return start, press
+
+    def test_does_it(self):
+        start, _ = self.ask("set a timer for 30 seconds")
+        start.assert_called_once_with(30)
+
+    def test_phone_rules_still_apply(self):
+        _, press = self.ask("next song", remote=True)
+        press.assert_not_called()
+        self.assertIn("from your phone", self.results[0])
+
+    def test_unknown_command_is_not_done(self):
+        self.ask("make me a sandwich")
+        self.assertTrue(self.results[0].startswith("NOT done"))
+
+
 class OneAtATime(Base):
     def test_typing_stops_her_and_runs_next(self):
         running, overlap, release = [], [], threading.Event()

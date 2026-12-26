@@ -52,3 +52,4 @@
 | Icons are drawn per size in `icon.py`, not shrunk | Small sizes need fatter petals to be readable. |
 | The orb reads the latest sound level when it draws (`levels.py`); audio threads only store a value | Animation can never hold up sound or speech. |
 | The orb is its own per-pixel transparent window (`UpdateLayeredWindow`), not Tk's one-colour transparency | Smooth edges and soft light on any wallpaper, with no new package. |
+| The brain can use the instant skills through one tool, `quick_command` | Wordings nobody thought of ("buzz me in 5 minutes") used to get "I can't set a timer". One tool with plain commands is easier for the 8B model than a dozen, and the skill code still makes the decisions. |

@@ -45,4 +45,4 @@ def run_tool(name: str, args: dict) -> str:
 
 
 # Import tool modules so their @tool decorators register.
-from . import activity_tools, apps, basic, files, hands, schedule, screen  # noqa: E402,F401
+from . import activity_tools, apps, basic, files, hands, quick, schedule, screen  # noqa: E402,F401

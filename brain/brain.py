@@ -24,7 +24,7 @@ VOICE MODE - everything you write is read aloud by text-to-speech, so write exac
 
 # Tools that actually DO something, and words that claim something was done.
 ACTION_TOOLS = {"type_text", "insert_latex", "press_keys", "open_chat", "open_app", "open_website",
-                "open_file", "game_action", "remember"}
+                "open_file", "game_action", "remember", "quick_command"}
 CLAIMS_ACTION = re.compile(
     r"\b(i'?ve|i have|i)\s+(just\s+|now\s+|already\s+)?(typed|inserted|written|wrote|pasted|opened|pressed|"
     r"saved|put|entered|added|navigated|sent|muted|paused|skipped|turned|"
@@ -403,13 +403,15 @@ class Brain:
                 for block in final.content:
                     if block.type == "tool_use":
                         check()                          # Stop also stops anything she hasn't done yet
-                        tools_used.add(block.name)
+                        args = {**block.input, "remote": remote} if block.name == "quick_command" else block.input
+                        result = ("Refused: you can't use the keyboard on his PC when he's texting from his phone. "
+                                  "Tell him so." if remote and block.name in HANDS else run_tool(block.name, args))
+                        if not (block.name == "quick_command" and result.startswith("NOT")):
+                            tools_used.add(block.name)       # one that did nothing can't back up an "I've done it"
                         results.append({
                             "type": "tool_result",
                             "tool_use_id": block.id,
-                            "content": ("Refused: you can't use the keyboard on his PC when he's texting from his "
-                                        "phone. Tell him so." if remote and block.name in HANDS
-                                        else run_tool(block.name, block.input)),
+                            "content": result,
                         })
                 self.history.append({"role": "user", "content": results})
 
