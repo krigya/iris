@@ -3,6 +3,7 @@ Every exchange is logged to memory/conversations/<date>.jsonl. Once a day, Iris 
 summary of each past day (what he worked on, what they talked about) into memory/daily/<date>.md,
 and the last few summaries go into her instructions."""
 import json
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -37,23 +38,54 @@ def _conversation_text(day: str, limit: int = 5000) -> str:
     return text[-limit:]
 
 
+ENOUGH_MINUTES = 20            # less than this and no chat: too little for the model, which fills gaps with inventions
+
+
+def _simple(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def only_true(entry: str, source: str) -> str:
+    """Drop any line that names something ("Project Phoenix") which isn't in that day's data."""
+    source, kept = _simple(source), []
+    for line in entry.splitlines():
+        names = re.findall(r"[\"“]([^\"”]{3,})[\"”]", line)
+        if all(_simple(n) in source for n in names):
+            kept.append(line)
+        else:
+            config.log(f"[daily] dropped a line with no evidence: {line.strip()[:120]!r}")
+    return "\n".join(kept).strip()
+
+
+def _quiet_day(act: str) -> str:
+    apps = re.search(r"^Time by app: (.*)$", act, re.MULTILINE)
+    return f"- Hardly used the PC. Recorded: {apps[1] if apps else 'almost nothing'}."
+
+
 def write_summary(slot, day: str) -> bool:
     start = datetime.strptime(day, "%Y-%m-%d")
     act = activity.summary(start, start + timedelta(days=1), max_lines=40)
     conv = _conversation_text(day)
     if "nothing recorded" in act and not conv:
         return False
+    if not conv and activity.minutes(start, start + timedelta(days=1)) < ENOUGH_MINUTES:
+        return _save_entry(start, _quiet_day(act))          # written by code: nothing to make up
     prompt = (f"Write Iris's private diary entry for {start:%A %d %B %Y} about Agastya, from the data below.\n"
               "4-7 short bullet points: what he worked on (courses, projects, files), roughly how long, "
-              "anything he asked to remember or plans he mentioned, and how much gaming. Facts only, no fluff.\n\n"
+              "anything he asked to remember or plans he mentioned, and how much gaming. Facts only, no fluff. "
+              "Use ONLY what is in the data. If something isn't there, leave it out; never fill a gap or guess.\n\n"
               f"<activity>\n{act}\n</activity>\n\n<conversations>\n{conv or '(none)'}\n</conversations>")
     resp = slot.client.messages.create(
         **slot.params(), messages=[{"role": "user", "content": prompt}])
     text = "".join(b.text for b in resp.content if b.type == "text").strip()
+    return _save_entry(start, only_true(text, f"{act}\n{conv}") or (_quiet_day(act) if text else ""))
+
+
+def _save_entry(start: datetime, text: str) -> bool:
     if text:
         DAILY_DIR.mkdir(exist_ok=True)
-        (DAILY_DIR / f"{day}.md").write_text(f"# {start:%A %d %B %Y}\n{text}\n", encoding="utf-8")
-        print(f"[daily] wrote diary for {day}")
+        (DAILY_DIR / f"{start:%Y-%m-%d}.md").write_text(f"# {start:%A %d %B %Y}\n{text}\n", encoding="utf-8")
+        print(f"[daily] wrote diary for {start:%Y-%m-%d}")
     return bool(text)
 
 

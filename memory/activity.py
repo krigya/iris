@@ -169,6 +169,15 @@ def _fmt(secs: float) -> str:
     return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
 
 
+def minutes(start: datetime, end: datetime) -> float:
+    """How long he was actually using the PC."""
+    s, e = start.timestamp(), end.timestamp()
+    con = _connect()
+    rows = con.execute("SELECT start, end, app, title FROM sessions WHERE end >= ? AND start <= ?", (s, e)).fetchall()
+    con.close()
+    return sum(max(0, min(b, e) - max(a, s)) for a, b, app, title in rows if app != "idle" and not is_shell(app, title)) / 60
+
+
 def summary(start: datetime, end: datetime, max_lines: int = 25) -> str:
     s, e = start.timestamp(), end.timestamp()
     con = _connect()
