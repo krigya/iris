@@ -5,6 +5,7 @@ import math
 import os
 import queue
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -218,8 +219,20 @@ class Overlay:
                 c.create_oval(x - 4, y - 4, x + 4, y + 4, fill="#e6d9ff", outline="")
 
 
+def version() -> str:
+    """'26 Dec 01:35 (92ee627)': the last saved change, so he can see which version is running."""
+    try:
+        out = subprocess.run(["git", "log", "-1", "--format=%cd (%h)", "--date=format:%d %b %H:%M"], cwd=config.ROOT,
+                             capture_output=True, text=True, timeout=3, creationflags=0x08000000 if sys.platform == "win32" else 0)
+        return out.stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
 def make_tray(on_chat, on_sleep_toggle, on_quit):
     import pystray
+    running = version()
+    log(f"[version] {running}")
     # the size Windows will show, so it uses the version drawn for that size
     size = ctypes.windll.user32.GetSystemMetrics(49) if sys.platform == "win32" else 32
 
@@ -227,6 +240,7 @@ def make_tray(on_chat, on_sleep_toggle, on_quit):
         pystray.MenuItem("Chat", lambda: on_chat(), default=True),
         pystray.MenuItem("Sleep / Wake", lambda: on_sleep_toggle()),
         pystray.MenuItem("Open log", lambda: os.startfile(LOG)),
+        pystray.MenuItem(f"Version: {running}", None, enabled=False),
         pystray.MenuItem("Quit Iris", lambda: on_quit()),
     )
     icon = pystray.Icon("Iris", art.for_state("loading", size), "Iris", menu)
