@@ -12,11 +12,12 @@ Requests themselves are answered in session.py, shared with the chat window.
 """
 import os
 import re
+import threading
 import time
 
 import config
 import skills.timers
-from brain import Brain
+from brain import Brain, ollama
 from session import Session
 from tools import confirm
 from . import intent
@@ -78,10 +79,13 @@ class VoiceLoop:
         s = self.session
         self.ui.state("loading")
         self.ui.log("Loading...")
+        starting = threading.Thread(target=self._start_ollama, daemon=True)
+        starting.start()                          # while the speech models load, so it costs no extra time
         s.brain = Brain()
         self.whisper = load_whisper()
         s.speaker = Speaker()
         self.ui.log("Loading brain onto GPU...")
+        starting.join()
         s.brain.warm_up(voice=True)
         self.ui.log("Calibrating mic - stay quiet for a second...")
         try:
@@ -99,6 +103,11 @@ class VoiceLoop:
         skills.timers.restore()                   # timers from before a restart; says any she missed
         self.ui.state(self.rest())
         self.ui.log('Listening. Say "Iris, ..."')
+
+    def _start_ollama(self):
+        """She can't think without it. Skipped if every model is hosted."""
+        if ollama.uses_ollama() and not ollama.start():
+            self.ui.notice("I couldn't start Ollama, so I can't answer much yet. Try opening it from the Start menu.")
 
     # ---------- microphone comes and goes ----------
     def _wait_for_mic(self):

@@ -29,6 +29,10 @@ def _local_models() -> list[str]:
     return list(dict.fromkeys(s.model for s in _local_slots()))
 
 
+def uses_ollama() -> bool:
+    return bool(_local_slots())
+
+
 def reachable(timeout: float = 1.0) -> bool:
     try:
         urllib.request.urlopen((_ollama_host() or models.OLLAMA_URL) + "/api/version", timeout=timeout).read()

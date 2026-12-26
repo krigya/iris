@@ -73,6 +73,20 @@ class Loop(unittest.TestCase):
             v.run()
         return asked, spoken, v
 
+    def test_starts_ollama_before_loading_the_model(self):
+        for local, works in ((True, True), (True, False), (False, True)):
+            order = []
+            with mock.patch.object(loop, "Brain") as brain, mock.patch.object(loop, "load_whisper"), \
+                 mock.patch.object(loop, "Speaker"), mock.patch.object(loop, "calibrate"), \
+                 mock.patch.object(loop.skills.timers, "restore"), \
+                 mock.patch.object(loop.ollama, "uses_ollama", return_value=local), \
+                 mock.patch.object(loop.ollama, "start", side_effect=lambda: order.append("ollama") or works):
+                brain.return_value.warm_up.side_effect = lambda voice: order.append("model")
+                v = loop.VoiceLoop(mock.Mock())
+                v.setup()
+            self.assertEqual(order, ["ollama", "model"] if local else ["model"])
+            self.assertEqual(v.ui.notice.called, not works)       # told in plain words, and she still starts
+
     def test_mic_lost_and_restored(self):
         asked, _, v = self.run_loop("Iris, open Fortnite", loop.MicLost("unplugged"), "Iris, tell me a joke")
         self.assertEqual(asked, ["open Fortnite", "tell me a joke"])
@@ -84,7 +98,7 @@ class Loop(unittest.TestCase):
         self.assertIn("type to me", notices[0])
 
     def test_no_mic_at_startup(self):
-        with mock.patch.object(loop, "Brain"), mock.patch.object(loop, "load_whisper"), mock.patch("config.log"), \
+        with mock.patch.object(loop, "Brain"), mock.patch.object(loop.ollama, "start", return_value=True), mock.patch.object(loop, "load_whisper"), mock.patch("config.log"), \
              mock.patch.object(loop, "Speaker"), mock.patch.object(loop.skills.timers, "restore"), \
              mock.patch.object(loop, "calibrate", side_effect=loop.MicLost("none")):
             v = loop.VoiceLoop(mock.Mock())
