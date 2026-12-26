@@ -50,6 +50,23 @@ def loaded(model: str) -> bool:
         return False
 
 
+# How Iris starts Ollama. Compressing the chat history (q8_0) halves what it takes on the GPU with no loss measured,
+# which pays for twice the context.
+SETTINGS = {"OLLAMA_CONTEXT_LENGTH": os.getenv("IRIS_CONTEXT", "16384"), "OLLAMA_FLASH_ATTENTION": "1",
+            "OLLAMA_KV_CACHE_TYPE": "q8_0", "OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_MAX_LOADED_MODELS": "1",
+            "OLLAMA_NUM_PARALLEL": "1"}
+
+
+def context_length(model: str) -> int:
+    """How much this model can hold as it's loaded now. 8192 if that isn't known."""
+    try:
+        with urllib.request.urlopen((_ollama_host() or models.OLLAMA_URL) + "/api/ps", timeout=1) as r:
+            return next((int(m.get("context_length") or 8192) for m in json.load(r).get("models") or []
+                         if model in (m.get("model"), m.get("name"))), 8192)
+    except Exception:
+        return 8192
+
+
 def start(cancel=None, wait: float = 25.0) -> bool:
     """Start Ollama hidden and wait until it answers. It keeps running after Iris quits, like the normal app."""
     if reachable():
@@ -57,7 +74,7 @@ def start(cancel=None, wait: float = 25.0) -> bool:
     exe = shutil.which("ollama") or os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
     try:
         subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                         stderr=subprocess.DEVNULL, env={**os.environ, **SETTINGS}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         config.log(f"[ollama] couldn't start: {e}")
         return False

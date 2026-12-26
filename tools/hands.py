@@ -122,6 +122,10 @@ def paste_text(text: str) -> str:
             _set_clip(old)              # put his clipboard back
         except Exception:
             pass
+    from skills.undo import can_undo
+    hwnd = window.target()
+    can_undo(f"I took the text back out of {app}", lambda: None if window.activate(hwnd) and not hotkey("ctrl+z") else
+             f"I couldn't get back to {app}, so the text is still there.")
     return f"Typed {len(text)} characters into {app}" + (f" ({title})" if title else "") + "."
 
 

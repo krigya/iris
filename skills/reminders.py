@@ -105,7 +105,9 @@ def remind(m, remote):
     secs = (when - datetime.now()).total_seconds()
     if secs > 30 * 86400:
         return "I can only do reminders up to 30 days ahead."
-    timers.start(max(1, round(secs)), label=what)
+    tid = timers.start(max(1, round(secs)), label=what)
+    from .undo import can_undo
+    can_undo(f"the reminder to {what} is cancelled", lambda: timers.cancel(tid))
     return f"I'll remind you {say_when(when)}: {what}."
 
 

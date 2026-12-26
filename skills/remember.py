@@ -27,7 +27,11 @@ def remember(m, remote):
                                 text, re.IGNORECASE) else "likes" if re.search(r"\b(?:like|love|hate|prefer|favou?rite)", text, re.IGNORECASE) else "about"
     fact = _about_him(text)
     _LAST["text"] = fact
-    return "Got it, I'll remember that." if store.add(fact, kind) else "I already had that."
+    if not store.add(fact, kind):
+        return "I already had that."
+    from .undo import can_undo
+    can_undo(f"I've forgotten that {fact[0].lower() + fact[1:]}", lambda: store.forget_last() and None)
+    return "Got it, I'll remember that."
 
 
 @skill(r"forget (?:that|it|what i just (?:said|told you))")

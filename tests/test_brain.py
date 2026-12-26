@@ -289,6 +289,17 @@ class NeverGuessAboutHim(Base):
             self.assertIn("Thursdays", self.last("what did I say about my tutoring"))
 
 
+class LongChats(Base):
+    def test_never_outgrows_the_model(self):
+        self.replies = [sse([TEXT("word " * 300)]) for _ in range(40)]
+        for i in range(40):
+            self.brain.chat(f"tell me more about topic {i}")
+            size = sum(self.brain._size(m) for m in self.brain.history)
+            self.assertLessEqual(size, self.brain.room, i)
+        self.assertEqual(self.brain.history[0]["role"], "user")
+        self.assertIn("topic 39", json.dumps(self.brain.history, default=str))
+
+
 class SmallTalk(Base):
     def test_window_is_left_out(self):
         for t in ("hi", "hey iris how are you?", "Thanks!", "How\u2019s it going?", "good morning iris"):

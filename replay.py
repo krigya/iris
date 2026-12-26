@@ -118,7 +118,7 @@ CASES = [
     ("hard", "Schwarzschild radius of a 10 solar mass black hole in km?", says(r"\b(29\.\d|29|30)\b")),
     ("hard", "orbital period of a satellite 400 km above Earth, in minutes?", says(r"\b9[23](\.\d+)?\b")),
     ("hard", "x and y are uniform on 0 to 1. what's the probability that x times y is less than a half?", says(r"0?\.84[67]|84\.[67]|0?\.85\b|1 ?\+ ?\\?ln ?\(?2\)?")),
-    ("hard", "a fund returns 10% then loses 10% each year in turn. what's the overall change after 4 years, in percent?", says(r"1\.99|[-−]2(\.0)?0? ?%")),
+    ("hard", "a fund gains 10% one year and loses 10% the next, and repeats that. what's the overall change after 4 years, in percent?", says(r"1\.99|[-−]2(\.0)?0? ?%")),
     ("screen", "SCREEN:table what's the voltage in run 3 on my screen", says(r"4\.73")),
     ("screen", "SCREEN:error what's this error on my screen", says(r"index|range")),
     ("screen", "SCREEN:question can you solve this question on my screen", says(r"\b20\b")),

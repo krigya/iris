@@ -123,6 +123,7 @@ class Brain:
         self.history: list[dict] = []
         self._warned = False
         self._stream = None
+        self.room = config.HISTORY_CHARS            # characters of chat she keeps; more if the model has space
         self.last_said: list[str] = []
         start_background_indexer()
         activity.start_tracker()
@@ -151,12 +152,12 @@ class Brain:
     def _trim_history(self):
         """Keep the last N messages, never starting mid tool-exchange."""
         size = sum(self._size(m) for m in self.history)
-        if len(self.history) <= config.MAX_HISTORY and size <= config.HISTORY_CHARS:
+        if len(self.history) <= config.MAX_HISTORY and size <= self.room:
             return
         h = self.history[-config.MAX_HISTORY:]
         # Over budget: cut well below it, so this happens now and then rather than on every message (each cut makes
         # the model re-read). What mattered in the old part has been saved by memory/learn.py.
-        while len(h) > 2 and sum(self._size(m) for m in h) > config.HISTORY_CHARS * .6:
+        while len(h) > 2 and sum(self._size(m) for m in h) > self.room * .6:
             h.pop(0)
         # must start with a plain user text message (not a tool_result)
         while h and not (h[0]["role"] == "user" and isinstance(h[0]["content"], str)):
@@ -255,6 +256,9 @@ class Brain:
                                         messages=[{"role": "user", "content": stamp("hi")}])
         except Exception as e:
             print(f"[brain] warm-up failed: {e}")
+        from . import ollama
+        if ollama.context_length(fast.model) >= 16000:
+            self.room = config.HISTORY_CHARS * 3
         self._warm_up_eyes()
 
     def _warm_up_eyes(self):

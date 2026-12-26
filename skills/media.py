@@ -19,6 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import last, skill
+from .undo import can_undo
 
 VOL_UP, VOL_DOWN, VOL_MUTE = 0xAF, 0xAE, 0xAD
 NEXT, PREV, PLAY_PAUSE = 0xB0, 0xB1, 0xB3
@@ -322,11 +323,13 @@ def volume_step(m, remote):
             return f"{_NAMES[app]} isn't playing any sound right now."
         new = max(0, min(100, now + sign * points))
         audio.set_app_level(app, new)
+        can_undo(f"{_NAMES[app]} is back at {now} percent", lambda: audio.set_app_level(app, now) and None)
         return f"Turned {_NAMES[app]} {direction} to {new} percent."
     now = audio.level()
     new = max(0, min(100, now + sign * points))
     if new != now:
         audio.set_level(new)
+        can_undo(f"the volume is back at {now} percent", lambda: audio.set_level(now))
     if direction == "up" and audio.muted():
         audio.set_mute(False)                             # turning it up means he wants to hear it
     elif new == now:
@@ -375,10 +378,14 @@ def volume_set(m, remote):
         _press(VOL_UP, round(n / STEP))
         return f"Volume's at {n} percent."
     if app:
+        was = audio.app_level(app)
         if not audio.set_app_level(app, n):
             return f"{_NAMES[app]} isn't playing any sound right now."
+        can_undo(f"{_NAMES[app]} is back at {was} percent", lambda: audio.set_app_level(app, was) and None)
         return f"{_NAMES[app]}'s at {n} percent."
+    was = audio.level()
     audio.set_level(n)
+    can_undo(f"the volume is back at {was} percent", lambda: audio.set_level(was))
     if n > 0 and audio.muted():
         audio.set_mute(False)
     return f"Volume's at {n} percent."
@@ -416,6 +423,7 @@ def mute(m, remote):
     if audio.muted() == on:
         return "It's already muted." if on else "It's not muted."
     audio.set_mute(on)
+    can_undo("sound's back on" if on else "it's muted again", lambda: audio.set_mute(not on))
     return "Muted." if on else "Unmuted."
 
 

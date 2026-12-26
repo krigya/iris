@@ -135,6 +135,36 @@ class RealVolumeRequests(SkillBase):
         self.assertIsNotNone(skills.handle("kill the music"))
 
 
+class Undo(SkillBase):
+    def test_takes_back_the_last_thing(self):
+        self.audio.ok, self.audio.lvl = True, 40
+        self.audio.apps["discord"] = 80
+        skills.handle("set the volume to 90")
+        self.assertIn("back at 40", skills.handle("undo that"))
+        self.assertEqual(self.audio.lvl, 40)
+        self.assertIn("nothing recent", skills.handle("undo that"))          # once only
+        skills.handle("turn discord down")
+        skills.handle("put it back")
+        self.assertEqual(self.audio.apps["discord"], 80)
+        skills.handle("mute")
+        skills.handle("undo")
+        self.assertFalse(self.audio.mute)
+        skills.handle("set a timer for 5 minutes")
+        skills.handle("undo that please")
+        self.assertEqual(skills.timers.running(), [])
+        skills.handle("remind me to call mum in an hour")
+        self.assertIn("cancelled", skills.handle("undo that"))
+        self.assertEqual(skills.timers.running(), [])
+
+    def test_not_from_the_phone_or_much_later(self):
+        self.audio.ok = True
+        skills.handle("set the volume to 90")
+        self.assertIn("from your phone", skills.handle("undo that", remote=True))
+        with mock.patch.object(skills.undo.time, "time", return_value=skills.undo.time.time() + 999):
+            self.assertIn("nothing recent", skills.handle("undo that"))
+        self.assertEqual(self.audio.lvl, 90)
+
+
 class TypedTimers(SkillBase):
     """26 Dec: "Hi, can u put a 30s timer" reached the brain, which said she couldn't."""
 

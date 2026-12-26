@@ -241,7 +241,9 @@ def set_timer(m, remote):
         return None                                       # odd phrasing: let the brain deal with it
     if seconds > MAX_SECONDS:
         return "Timers max out at 24 hours for now."
-    start(seconds)
+    tid = start(seconds)
+    from .undo import can_undo
+    can_undo(f"your {_label(seconds)} timer is cancelled", lambda: cancel(tid))
     n = sum(not t.get("label") for _, t in running())
     extra = f" That's {n} running." if n > 1 else ""
     return f"Timer set for {say_duration(seconds)}.{extra}"
