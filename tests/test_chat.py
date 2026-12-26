@@ -377,6 +377,24 @@ class Window(unittest.TestCase):
         self.assertFalse(json.loads(self.file.read_text())["pin"])
 
 
+class Icon(unittest.TestCase):
+    def test_states_differ_by_shape(self):
+        import icon
+        shapes = {look: icon.draw(16, look).getchannel("A").tobytes()
+                  for look in ("normal", "listening", "muted", "error", "closed")}
+        self.assertEqual(len(set(shapes.values())), 5)
+
+    def test_files(self):
+        from PIL import Image
+        import icon
+        folder = Path(__file__).parent.parent / "assets"
+        ico = Image.open(folder / "iris.ico")
+        self.assertEqual({s[0] for s in ico.info["sizes"]}, {16, 20, 24, 32, 40, 48, 64, 256})
+        self.assertEqual(ico.ico.getimage((16, 16)).convert("RGBA").tobytes(), icon.draw(16).tobytes())   # not shrunk
+        self.assertEqual(ico.ico.getimage((256, 256)).convert("RGBA").getpixel((0, 0))[3], 0)             # see-through
+        self.assertEqual((folder / "iris.svg").read_text(encoding="utf-8"), icon.svg())
+
+
 class Format(unittest.TestCase):
     def test_maths(self):
         for tex, out in {r"\frac{\hbar^2}{2m}": "ħ²/(2m)", r"x^{2}": "x²", r"\Delta x": "Δx", r"\frac{a+b}{c}": "(a+b)/c",

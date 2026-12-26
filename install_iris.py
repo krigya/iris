@@ -19,6 +19,7 @@ PLACES = {"start": PROGRAMS / "Iris.lnk", "desktop": DESKTOP / "Iris.lnk", "star
 def shortcut(path: Path):
     ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{path}');"
           f"$s.TargetPath='{PYTHONW}';$s.Arguments='\"{ROOT / 'iris_app.py'}\"';"
+          f"$s.IconLocation='{ROOT / 'assets' / 'iris.ico'}';"
           f"$s.WorkingDirectory='{ROOT}';$s.Description='Iris';$s.Save()")
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
     print(f"Created {path}")

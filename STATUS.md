@@ -67,4 +67,4 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - Tests: add `tests.test_chat` to the command above.
 
 ## Next up
-New icon (options drawn, waiting for a pick), orb redesign. Then a replay test of real past commands.
+Orb redesign (preview in `orb_preview.py`, waiting for approval). Then a replay test of real past commands.

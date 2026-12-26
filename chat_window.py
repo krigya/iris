@@ -6,17 +6,19 @@ import sys
 import tkinter as tk
 from tkinter import font as tkfont
 
+from PIL import ImageTk
+
 import chat_edit
 import config
+import icon
+from palette import AMBER, CYAN as ACCENT
 from chat_format import render
 from memory.activity import CHAT_TITLE
 from tools import confirm, window
 
 BG, PANEL, BUBBLE, FIELD = "#0f1118", "#151824", "#2a3166", "#1b1f2e"
-TEXT, DIM, ACCENT, AMBER = "#e8eaf2", "#8b91a5", "#4cc9f0", "#ffb547"
+TEXT, DIM = "#e8eaf2", "#8b91a5"
 STATE_TEXT = {"loading": "starting up", "asleep": "sleeping"}
-STATE_COLOUR = {"listening": "#4cc9f0", "thinking": "#a78bfa", "speaking": "#2ee6d6", "idle": "#5b6cff",
-                "no mic": "#8a8f98", "asleep": "#5a5f68", "loading": "#8a8f98", "error": AMBER}
 MAX_MESSAGES = 150
 STYLES = ("bold", "italic", "code", "maths", "display", "heading", "bullet", "dim", "block")
 
@@ -94,7 +96,7 @@ class ChatWindow:
         w = self.win
         self.header = h = tk.Frame(w, bg=PANEL)
         h.pack(fill="x")
-        self.dot = tk.Canvas(h, bg=PANEL, highlightthickness=0)
+        self.dot = tk.Label(h, bg=PANEL, bd=0)
         self.dot.pack(side="left")
         tk.Label(h, text="Iris", bg=PANEL, fg=TEXT, font=self.fonts["bold"]).pack(side="left")
         self.state_lbl = tk.Label(h, bg=PANEL, fg=DIM, font=self.fonts["small"])
@@ -146,8 +148,6 @@ class ChatWindow:
         for n, size in (("body", 15), ("bold", 15), ("italic", 15), ("heading", 18), ("small", 13), ("code", 14),
                         ("maths", 17), ("display", 19)):
             self.fonts[n].config(size=-self.px(size))   # negative = pixels
-        s = self.px(22)
-        self.dot.config(width=s, height=s)
         self.dot.pack_configure(padx=(self.px(14), self.px(8)), pady=self.px(12))
         self.bottom.pack_configure(padx=self.px(14), pady=self.px(14))
         self.entry.config(padx=self.px(12), pady=self.px(9))
@@ -333,12 +333,8 @@ class ChatWindow:
 
     def _draw_header(self):
         self.state_lbl.config(text=STATE_TEXT.get(self.state, self.state))
-        c, s = self.dot, self.px(22)
-        c.delete("all")
-        colour, m, t = STATE_COLOUR.get(self.state, ACCENT), self.px(3), max(self.px(3), 2)
-        c.create_oval(m, m, s - m, s - m, outline=colour, width=t)
-        if self.state == "no mic":
-            c.create_line(m, s - m, s - m, m, fill=colour, width=t)
+        self.dot.image = ImageTk.PhotoImage(icon.for_state(self.state, self.px(24)), master=self.win)
+        self.dot.config(image=self.dot.image)
 
     def tick(self):
         """Once per UI frame: draw what changed, and nothing at all while hidden."""

@@ -13,6 +13,8 @@ from datetime import datetime
 
 import config
 import hotkey
+import icon as art
+import palette
 from tools import screen, window  # noqa: F401  (screen sets DPI awareness before any window is created)
 
 RESTING = ("idle", "asleep", "no mic")
@@ -21,8 +23,9 @@ KEY = "#010203"                      # this colour becomes see-through
 W, H = 820, 230                      # overlay size
 ORB = 120                            # the orb's own little window, the only part that takes clicks
 LINGER = 4.0                         # seconds the subtitles stay after she finishes
-COLOURS = {"loading": "#8a8f98", "idle": "#3ea6ff", "listening": "#3ea6ff", "thinking": "#a970ff",
-           "speaking": "#2ee6d6", "asleep": "#5a5f68", "no mic": "#5a5f68", "error": "#ff5a5a"}
+COLOURS = {"loading": palette.GREY, "idle": palette.INDIGO, "listening": palette.CYAN, "thinking": palette.VIOLET,
+           "speaking": palette.CYAN, "asleep": "#5a5f68", "no mic": "#5a5f68", "error": palette.AMBER}
+ICON = config.ROOT / "assets" / "iris.ico"
 
 
 def log(msg):
@@ -79,6 +82,8 @@ class Overlay:
         from chat_window import ChatWindow
         self.tk, self.ui, self.tray_update = tk, ui, tray_update
         self.root = root = tk.Tk()
+        if sys.platform == "win32" and ICON.exists():
+            root.iconbitmap(default=str(ICON))               # title bar and taskbar, for every window
         root.overrideredirect(True)
         root.attributes("-topmost", True)
         root.config(bg=KEY)
@@ -192,7 +197,7 @@ class Overlay:
     def _draw_orb(self, t):
         c = self.canvas
         c.delete("all")
-        colour = COLOURS.get(self.state, "#3ea6ff")
+        colour = COLOURS.get(self.state, palette.INDIGO)
         cx, cy, r = ORB // 2, 60, 30
         if self.state == "listening" or self.state == "idle":
             r += 3 * math.sin(t * 3)
@@ -215,14 +220,8 @@ class Overlay:
 
 def make_tray(on_chat, on_sleep_toggle, on_quit):
     import pystray
-    from PIL import Image, ImageDraw
-
-    def icon_img(colour):
-        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.ellipse((6, 6, 58, 58), fill=colour)
-        d.ellipse((18, 14, 34, 28), fill="#ffffffaa")
-        return img
+    # the size Windows will show, so it uses the version drawn for that size
+    size = ctypes.windll.user32.GetSystemMetrics(49) if sys.platform == "win32" else 32
 
     menu = pystray.Menu(
         pystray.MenuItem("Chat", lambda: on_chat(), default=True),
@@ -230,14 +229,14 @@ def make_tray(on_chat, on_sleep_toggle, on_quit):
         pystray.MenuItem("Open log", lambda: os.startfile(LOG)),
         pystray.MenuItem("Quit Iris", lambda: on_quit()),
     )
-    icon = pystray.Icon("Iris", icon_img(COLOURS["loading"]), "Iris", menu)
+    icon = pystray.Icon("Iris", art.for_state("loading", size), "Iris", menu)
     icon.run_detached()
     last = {"s": None}
 
     def update(state):
         if state != last["s"]:
             last["s"] = state
-            icon.icon = icon_img(COLOURS.get(state, "#3ea6ff"))
+            icon.icon = art.for_state(state, size)
             icon.title = f"Iris - {state}"
     return icon, update
 
@@ -258,6 +257,9 @@ def main():
         lock.bind(("127.0.0.1", 47822))
     except OSError:
         return
+
+    if sys.platform == "win32":                              # or the taskbar groups her with Python, with its icon
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Iris.Assistant")
 
     from voice.loop import VoiceLoop
     ui = OverlayUI()

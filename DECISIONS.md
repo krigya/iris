@@ -48,3 +48,5 @@
 | Formulae in the chat are Unicode (x², ∫, √) | Needs no extra package; typeset maths would mean adding matplotlib. |
 | Iris starts `ollama serve`, not the Ollama tray app | The tray app updates and restarts itself; on 26 Dec it did that mid-question and she looked frozen for over a minute. |
 | His window isn't mentioned to the model at all for greetings and small talk | The 8B model comments on it ("You're in File Explorer...") even when told not to. |
+| The icon is three petals (Bloom), not an eye | His pick. "Iris" is just a name, so nothing needs to look like an eye. |
+| Icons are drawn per size in `icon.py`, not shrunk | Small sizes need fatter petals to be readable. |
