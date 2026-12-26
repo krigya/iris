@@ -66,5 +66,10 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - Not yet tried by hand: unplugging a real mic, a full-screen game, 150% / 200% scaling, typing into a real document from the chat.
 - Tests: add `tests.test_chat` to the command above.
 
+## Icon and orb
+- Three petals (`icon.py`, `palette.py`, files in `assets/`). `python install_iris.py` remakes the shortcuts. The tray menu shows the running version.
+- The orb (`orb.py`) follows the real mic and her real voice (`levels.py`). Drag it anywhere, click it to chat, hover to see what's wrong. Hidden over full-screen apps (`IRIS_ORB_IN_GAMES`). `orb_preview.py` shows every state.
+- Tests: add `tests.test_orb`.
+
 ## Next up
-Orb redesign (preview in `orb_preview.py`, waiting for approval). Then a replay test of real past commands.
+Replay test of real past commands. Then rebuild the Telegram bridge.

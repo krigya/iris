@@ -20,6 +20,9 @@ class ConsoleUI:
     def hint(self, text):
         print(f"\n* {text}")
 
+    def problem(self, text):
+        pass
+
     def notice(self, text):
         print(f"\n* {text}")
 

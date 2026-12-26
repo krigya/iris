@@ -13,6 +13,7 @@ import numpy as np
 import sounddevice as sd
 
 import config
+import levels
 from .mic import AUDIO_LOCK as _PLAY_LOCK, wait_for_barge_in
 from .speech_text import speakable
 
@@ -105,15 +106,19 @@ class Speaker:
             except sd.PortAudioError as e:    # no speakers: the text still shows
                 config.log(f"[tts] can't play sound: {e}")
                 return None
-            if interruptible:
-                captured = wait_for_barge_in(len(audio) / rate, cancelled)
-                if captured:
+            levels.speaking(audio, rate)          # for the orb; the sound is already playing
+            try:
+                if interruptible:
+                    captured = wait_for_barge_in(len(audio) / rate, cancelled)
+                    if captured:
+                        sd.stop()
+                        return captured
+                if cancelled():
                     sd.stop()
-                    return captured
-            if cancelled():
-                sd.stop()
-            sd.wait()
-            return None
+                sd.wait()
+                return None
+            finally:
+                levels.silent()
 
     def say(self, text: str, interruptible: bool = True):
         """Speak a complete piece of text. Returns captured audio if you interrupted."""

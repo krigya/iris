@@ -86,6 +86,26 @@ def activate(hwnd: int | None = None) -> bool:
     return _front() == hwnd
 
 
+def monitor_bottom(x: int, y: int) -> int | None:
+    """Where the usable part of that monitor ends (above the taskbar)."""
+    if not WIN:
+        return None
+    from ctypes import wintypes
+
+    class INFO(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("mon", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+    u = ctypes.WinDLL("user32")
+    u.MonitorFromPoint.argtypes, u.MonitorFromPoint.restype = [wintypes.POINT, wintypes.DWORD], ctypes.c_void_p
+    u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    info = INFO(size=ctypes.sizeof(INFO))
+    return info.work.bottom if u.GetMonitorInfoW(u.MonitorFromPoint(wintypes.POINT(x, y), 2), ctypes.byref(info)) else None
+
+
+def scale_of(hwnd: int) -> float:
+    """The scaling of the monitor it's on: 1.0, 1.5, 2.0..."""
+    return (_u().GetDpiForWindow(ctypes.c_void_p(hwnd)) or 96) / 96 if WIN else 1.0
+
+
 def own(name: str, hwnd: int):
     _own[name] = hwnd
 

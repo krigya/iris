@@ -40,6 +40,7 @@ class Request:
 
 class Session:
     def __init__(self, ui, on_quit=lambda: None, on_sleep=lambda asleep: None, rest=lambda: "idle"):
+        self.failed = False
         self.ui, self.on_quit, self.on_sleep, self.rest = ui, on_quit, on_sleep, rest
         self.brain = self.speaker = None
         self.quitting = False
@@ -89,6 +90,7 @@ class Session:
             self.ui.state("thinking")
             self.ui.reply_start(typed)
             said = []
+            self.failed = False
             slow = threading.Timer(SLOW_AFTER, self._explain_wait, (req,))
             slow.daemon = True
             slow.start()
@@ -131,11 +133,19 @@ class Session:
                     self.last_reply, self.spoke_until = "".join(said), time.time()
                 self.ui.confirm(confirm.pending())
                 self.ui.busy(False)
+                if not self.failed and not req.cancel.is_set():
+                    self.ui.problem(None)          # an answer got through, so any earlier problem is over
                 self.ui.state(self.rest())
                 self.current = None
         if self.quitting:
             self.on_quit()
         return captured
+
+    def _fail(self, why: str) -> str:
+        """Show it on the orb too. It clears after the next answer that works."""
+        self.failed = True
+        self.ui.problem(why)
+        return why
 
     def _explain_wait(self, req):
         """Nothing for a while: say why, so "thinking" never looks like she's frozen."""
@@ -184,12 +194,12 @@ class Session:
                         return
                     if req.cancel.is_set():
                         return
-                    yield "I couldn't start Ollama. Try opening it from the Start menu."
+                    yield self._fail("I couldn't start Ollama. Try opening it from the Start menu.")
                     return
-                yield plain_error(e)
+                yield self._fail(plain_error(e))
                 return
             except Exception as e:
-                yield plain_error(e)
+                yield self._fail(plain_error(e))
                 return
         question = confirm.pending()               # she must actually have asked it
         if question and not req.cancel.is_set():

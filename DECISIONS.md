@@ -50,3 +50,5 @@
 | His window isn't mentioned to the model at all for greetings and small talk | The 8B model comments on it ("You're in File Explorer...") even when told not to. |
 | The icon is three petals (Bloom), not an eye | His pick. "Iris" is just a name, so nothing needs to look like an eye. |
 | Icons are drawn per size in `icon.py`, not shrunk | Small sizes need fatter petals to be readable. |
+| The orb reads the latest sound level when it draws (`levels.py`); audio threads only store a value | Animation can never hold up sound or speech. |
+| The orb is its own per-pixel transparent window (`UpdateLayeredWindow`), not Tk's one-colour transparency | Smooth edges and soft light on any wallpaper, with no new package. |

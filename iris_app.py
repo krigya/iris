@@ -1,7 +1,6 @@
 """Iris without the terminal: a tray icon + a floating orb with live subtitles.
 Run hidden with:  .venv\\Scripts\\pythonw.exe iris_app.py   (or the 'Iris' shortcut from install_iris.py)"""
 import ctypes
-import math
 import os
 import queue
 import socket
@@ -15,29 +14,20 @@ from datetime import datetime
 import config
 import hotkey
 import icon as art
-import palette
+import levels
 from tools import screen, window  # noqa: F401  (screen sets DPI awareness before any window is created)
 
 RESTING = ("idle", "asleep", "no mic")
 LOG = config.MEMORY_DIR / "iris.log"
-KEY = "#010203"                      # this colour becomes see-through
-W, H = 820, 230                      # overlay size
-ORB = 120                            # the orb's own little window, the only part that takes clicks
+KEY = "#010203"                      # this colour becomes see-through (subtitles)
+W, H, ORB = 820, 110, 120            # subtitles, and the orb's own window (at 100% scaling)
 LINGER = 4.0                         # seconds the subtitles stay after she finishes
-COLOURS = {"loading": palette.GREY, "idle": palette.INDIGO, "listening": palette.CYAN, "thinking": palette.VIOLET,
-           "speaking": palette.CYAN, "asleep": "#5a5f68", "no mic": "#5a5f68", "error": palette.AMBER}
 ICON = config.ROOT / "assets" / "iris.ico"
 
 
 def log(msg):
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
-
-
-def _shade(hex_colour, k):
-    """Darken a colour by factor k (0-1)."""
-    r, g, b = (int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
-    return "#%02x%02x%02x" % (max(int(r * k), 2), max(int(g * k), 2), max(int(b * k), 4))
 
 
 class OverlayUI:
@@ -64,6 +54,12 @@ class OverlayUI:
     def notice(self, text):
         self.q.put(("notice", text))
 
+    def problem(self, text):
+        self.q.put(("problem", text))
+
+    def quit(self):
+        self.q.put(("quit", None))
+
     def hint(self, text):
         self.q.put(("hint", text))
 
@@ -81,6 +77,7 @@ class Overlay:
     def __init__(self, ui: OverlayUI, tray_update, session):
         import tkinter as tk
         from chat_window import ChatWindow
+        from orb import OrbModel, animations_on
         self.tk, self.ui, self.tray_update = tk, ui, tray_update
         self.root = root = tk.Tk()
         if sys.platform == "win32" and ICON.exists():
@@ -89,134 +86,238 @@ class Overlay:
         root.attributes("-topmost", True)
         root.config(bg=KEY)
         root.attributes("-transparentcolor", KEY)
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry(f"{W}x{H}+{(sw - W) // 2}+{sh - H - 60}")
 
-        # Two windows: the subtitles let clicks through, the orb doesn't (its see-through corners still do).
-        tk.Frame(root, width=W, height=ORB, bg=KEY).pack()
-        self.orb = orb = tk.Toplevel(root, bg=KEY)
+        # Two windows: the subtitles let clicks through, the orb doesn't (its see-through parts still do).
+        self.orb = orb = tk.Toplevel(root, cursor="hand2")
         orb.overrideredirect(True)
         orb.attributes("-topmost", True)
-        orb.attributes("-transparentcolor", KEY)
-        orb.geometry(f"{ORB}x{ORB}+{(sw - ORB) // 2}+{sh - H - 60}")
-        self.canvas = tk.Canvas(orb, width=ORB, height=ORB, bg=KEY, highlightthickness=0, cursor="hand2")
-        self.canvas.pack()
-        self.canvas.bind("<Button-1>", lambda e: self.chat.show())
+        orb.bind("<Button-1>", self._press)
+        orb.bind("<B1-Motion>", self._drag)
+        orb.bind("<ButtonRelease-1>", self._release)
+        orb.bind("<Enter>", lambda e: setattr(self, "hover", True))
+        orb.bind("<Leave>", lambda e: setattr(self, "hover", False))
+        self.model, self.animations_on = OrbModel(animations_on()), animations_on
+        self.layer = None
         self.chat = ChatWindow(root, session)
-        self.you_lbl = tk.Label(root, text="", fg="#aab0bb", bg=KEY, font=("Segoe UI", 11, "italic"),
-                                wraplength=W - 60, justify="center")
+
+        self.scale = root.winfo_fpixels("1i") / 96
+        self.you_lbl = tk.Label(root, text="", fg="#aab0bb", bg=KEY, font=("Segoe UI", 11, "italic"), justify="center")
         self.you_lbl.pack()
-        self.reply_lbl = tk.Label(root, text="", fg="white", bg=KEY, font=("Segoe UI", 13),
-                                  wraplength=W - 60, justify="center")
+        self.reply_lbl = tk.Label(root, text="", fg="white", bg=KEY, font=("Segoe UI", 13), justify="center")
         self.reply_lbl.pack(pady=(4, 0))
+        for lbl in (self.you_lbl, self.reply_lbl):
+            lbl.config(wraplength=round((W - 60) * self.scale))
 
         self.state, self.you, self.reply = "loading", "", ""
         self.show_until, self.shown = time.time() + 3600, True
-        self.typed, self.orb_alpha, self.frame = False, None, 0
-        root.update_idletasks()
+        self.typed, self.hidden, self.orb_shown, self.running = False, False, True, True
+        self.problem, self.hover, self.press, self.moved = None, False, None, False
+        self.last = self.checked = self.drawn = 0.0
+        self.tray_state = None
+        self._place_orb()
         self._click_through(root, 0x20)
-        self._click_through(orb, 0)
         window.own("subtitles", int(root.wm_frame(), 16))
-        window.own("orb", int(orb.wm_frame(), 16))
-        root.after(33, self.tick)
+        self.job = root.after(16, self.tick)
+
+    # ---------- where things are ----------
+    def _place_orb(self):
+        """Where he left it, or bottom centre if that's new or its monitor has gone."""
+        from chat_window import load_settings, on_a_monitor
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        size = round(ORB * self.scale)
+        x, y = load_settings().get("orb") or (None, None)
+        if x is None or not on_a_monitor(x, y + size // 2, size):
+            x, y = (sw - size) // 2, sh - round((ORB + H + 60) * self.scale)
+        self.orb.geometry(f"{size}x{size}+{x}+{y}")
+        self.pos = (x, y)
+        self._fit(size)
+        self._place_subtitles()
+
+    def _fit(self, size):
+        """(Re)make the orb's picture for this size, so it's sharp at any scaling."""
+        from orb import LayeredWindow
+        if self.layer and self.layer.size == size:
+            return
+        if self.layer:
+            self.layer.close()
+        self.orb.update_idletasks()
+        hwnd = int(self.orb.wm_frame(), 16)
+        self.layer = LayeredWindow(hwnd, size)
+        window.own("orb", hwnd)
+
+    def _place_subtitles(self):
+        """Under the orb, or above it when there's no room below."""
+        w, h, size = round(W * self.scale), round(H * self.scale), self.layer.size
+        x, y = self.pos
+        bottom = window.monitor_bottom(x + size // 2, y + size // 2) or self.root.winfo_screenheight()
+        top = y + size if y + size + h <= bottom else y - h
+        self.root.geometry(f"{w}x{h}+{x + size // 2 - w // 2}+{top}")
+
+    def _press(self, e):
+        self.press, self.moved = (e.x_root, e.y_root, *self.pos), False
+
+    def _drag(self, e):
+        if not self.press:
+            return
+        dx, dy = e.x_root - self.press[0], e.y_root - self.press[1]
+        if self.moved or abs(dx) + abs(dy) > 6 * self.scale:         # a shaky click isn't a drag
+            self.moved = True
+            self.pos = (self.press[2] + dx, self.press[3] + dy)
+            self.orb.geometry(f"+{self.pos[0]}+{self.pos[1]}")
+            self._place_subtitles()
+
+    def _release(self, e):
+        from chat_window import save_settings
+        if self.moved:
+            save_settings(orb=list(self.pos))
+        elif self.press:
+            self.chat.show()
+        self.press = None
 
     @staticmethod
     def _click_through(win, transparent):
         """Never takes focus and is hidden from alt-tab. transparent=0x20: clicks pass through it too."""
         if sys.platform != "win32":
             return
+        win.update_idletasks()
         hwnd = int(win.wm_frame(), 16)
         u = ctypes.windll.user32
         style = u.GetWindowLongW(hwnd, -20)
         u.SetWindowLongW(hwnd, -20, style | 0x80000 | transparent | 0x80 | 0x08000000)
 
     def _set_label(self, lbl, text):
-        lbl.config(text=text, bg="#14161c" if text else KEY, padx=12 if text else 0, pady=4 if text else 0)
+        if text != getattr(lbl, "now", None):
+            lbl.now = text
+            lbl.config(text=text, bg="#14161c" if text else KEY, padx=12 if text else 0, pady=4 if text else 0)
 
+    # ---------- every frame ----------
     def tick(self):
+        t = time.perf_counter()
         try:
             self._tick()
         except Exception:
             log(traceback.format_exc())                 # one bad frame mustn't freeze the orb and the chat
-        self.root.after(33, self.tick)
+        if self.running:
+            wait = (16 if self.orb_shown and self.model.fps > 30 else 33) - (time.perf_counter() - t) * 1000
+            self.job = self.root.after(max(1, round(wait)), self.tick)
+
+    def stop(self):
+        """Quitting: everything disappears at once, even while the models are still being unloaded."""
+        self.running = False
+        self.chat.hide()
+        self.root.withdraw()
+        self.orb.withdraw()
+        if self.layer:
+            self.layer.close()
+            self.layer = None
+
+    def orb_state(self) -> str:
+        """What the orb shows. A question or a problem only takes over when she isn't busy."""
+        if self.state in ("thinking", "speaking", "loading", "asleep"):
+            return self.state
+        if self.chat.question:
+            return "confirm"
+        return "error" if self.problem and self.state != "listening" else self.state
 
     def _tick(self):
         now = time.time()
         window.track()
-        while not self.ui.q.empty():
-            kind, val = self.ui.q.get()
-            if kind == "open_chat":
-                self.chat.show()
-                continue
-            if kind == "heard":
-                val, self.typed = val
-            elif kind == "reply_start":
-                self.typed = val
-            self.chat.handle(kind, val)
-            if kind == "state":
-                if val in RESTING and self.state not in RESTING:
-                    self.show_until = now + LINGER          # subtitles linger after she finishes
-                elif val not in RESTING:
-                    self.show_until = now + 3600
-                self.state = val
-                self.tray_update(val)
-            elif kind == "notice":
-                if not window.full_screen() and not self.chat.visible:
-                    self.chat.show(focus=False)
-            elif self.typed:
-                pass                                        # typed chat stays in the chat window
-            elif kind == "heard":
-                self.you, self.reply = f"“{val}”", ""
-            elif kind == "reply_start":
-                self.reply = ""
-            elif kind == "piece":
-                self.reply += val
+        while self.running and not self.ui.q.empty():
+            self._event(*self.ui.q.get(), now)
+        if not self.running:
+            return
 
+        state = self.orb_state()
+        if state != self.tray_state:
+            self.tray_state = state
+            self.tray_update(state)
         visible = now < self.show_until
         if visible != self.shown:
             self.root.attributes("-alpha", 0.96 if visible else 0.0)
             self.shown = visible
             if not visible:
                 self.you = self.reply = ""
-
         self._set_label(self.you_lbl, self.you)
         text = " ".join(self.reply.split())
         self._set_label(self.reply_lbl, ("…" + text[-260:]) if len(text) > 260 else text)
 
-        self.frame += 1
-        if self.frame % 15 == 1:                            # twice a second is plenty for this
-            self.hidden = window.full_screen()
-            self.chat.stay_on_top(not self.hidden)
-        alpha = 0.96 if visible else 0.0 if self.hidden else 0.55
-        if alpha != self.orb_alpha:
-            self.orb.attributes("-alpha", alpha)
-            self.orb_alpha = alpha
-        if visible or (alpha and self.frame % 3 == 0):      # calmer when idle, nothing when hidden
-            self._draw_orb(now)
+        if now - self.checked > .5:                         # twice a second is plenty for these
+            self.checked = now
+            self._look_around()
+        self._draw(state)
         self.chat.tick()
 
-    def _draw_orb(self, t):
-        c = self.canvas
-        c.delete("all")
-        colour = COLOURS.get(self.state, palette.INDIGO)
-        cx, cy, r = ORB // 2, 60, 30
-        if self.state == "listening" or self.state == "idle":
-            r += 3 * math.sin(t * 3)
-        elif self.state == "speaking":
-            r += 6 * abs(math.sin(t * 9)) + 3 * abs(math.sin(t * 23))
-        elif self.state == "loading":
-            r += 2 * math.sin(t * 2)
-        for i, k in enumerate((0.15, 0.25, 0.4, 0.6)):             # outer glow, dark -> bright
-            g = r + (4 - i) * 6
-            c.create_oval(cx - g, cy - g, cx + g, cy + g, fill=_shade(colour, k), outline="")
-        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=colour, outline="")
-        c.create_oval(cx - r * 0.45, cy - r * 0.55, cx + r * 0.1, cy - r * 0.05, fill=_shade("#ffffff", 0.95),
-                      outline="")                                    # highlight
-        if self.state == "thinking":                                 # orbiting dots
-            for j in range(3):
-                a = t * 4 + j * 2.09
-                x, y = cx + (r + 14) * math.cos(a), cy + (r + 14) * math.sin(a)
-                c.create_oval(x - 4, y - 4, x + 4, y + 4, fill="#e6d9ff", outline="")
+    def _look_around(self):
+        from chat_window import on_a_monitor
+        self.hidden = window.full_screen()
+        self.chat.stay_on_top(not self.hidden)
+        self.model.motion = self.animations_on()
+        show = not (self.hidden and config.ORB_IN_GAMES != "still")
+        if show != self.orb_shown:
+            self.orb_shown = show
+            if sys.platform == "win32":                     # Tk's own way of showing it could take focus
+                ctypes.windll.user32.ShowWindow(ctypes.c_void_p(int(self.orb.wm_frame(), 16)), 4 if show else 0)
+        size = self.layer.size
+        if not self.press and not on_a_monitor(self.pos[0], self.pos[1] + size // 2, size):
+            self._place_orb()
+        scale = window.scale_of(int(self.orb.wm_frame(), 16)) or self.scale
+        if scale != self.scale and not self.press:
+            self.scale = scale
+            self.orb.geometry(f"{round(ORB * scale)}x{round(ORB * scale)}")
+            self._fit(round(ORB * scale))
+            self._place_subtitles()
+
+    def _draw(self, state):
+        if not self.orb_shown:
+            return
+        self.model.set_state(state)
+        t = time.perf_counter()
+        still = self.hidden                                 # over a game with IRIS_ORB_IN_GAMES=still
+        if t - self.drawn < (.5 if still else .9 / self.model.fps):
+            return
+        self.model.step(min(t - self.drawn, .1), 0 if still else levels.current(state))
+        self.drawn = t
+        self.layer.show(self.model.frame(self.layer.size))
+        self._tell_problem()
+
+    def _tell_problem(self):
+        """Hovering over the orb while something's wrong says what, in the subtitles."""
+        why = self.problem if self.hover else None
+        if why and self.problem and not self.reply:
+            self.reply, self.show_until, self.telling = why, time.time() + 3600, True
+        elif not why and getattr(self, "telling", False):
+            self.reply, self.show_until, self.telling = "", 0, False
+
+    def _event(self, kind, val, now):
+        if kind == "quit":
+            return self.stop()
+        if kind == "open_chat":
+            return self.chat.show()
+        if kind == "problem":
+            self.problem = val
+            return
+        if kind == "heard":
+            val, self.typed = val
+        elif kind == "reply_start":
+            self.typed = val
+        self.chat.handle(kind, val)
+        if kind == "state":
+            if val in RESTING and self.state not in RESTING:
+                self.show_until = now + LINGER              # subtitles linger after she finishes
+            elif val not in RESTING:
+                self.show_until = now + 3600
+            self.state = val
+        elif kind == "notice":
+            if not window.full_screen() and not self.chat.visible:
+                self.chat.show(focus=False)
+        elif self.typed:
+            pass                                            # typed chat stays in the chat window
+        elif kind == "heard":
+            self.you, self.reply = f"“{val}”", ""
+        elif kind == "reply_start":
+            self.reply = ""
+        elif kind == "piece":
+            self.reply += val
 
 
 def version() -> str:
@@ -281,6 +382,7 @@ def main():
 
     def quit_all():
         log("quit")
+        ui.quit()
         shutdown()
 
     def toggle_sleep():
@@ -297,7 +399,8 @@ def main():
             loop.run()
         except Exception:
             log(traceback.format_exc())
-            ui.state("error")
+            ui.state("idle")
+            ui.problem("Something went wrong. Right-click the tray icon and choose Open log.")
             ui.notice("Something went wrong, so I have to close. Right-click the tray icon and choose Open log.")
             time.sleep(8)
         shutdown()

@@ -7,6 +7,8 @@ from contextlib import contextmanager
 import numpy as np
 import sounddevice as sd
 
+import levels
+
 SAMPLE_RATE = 16000
 BLOCK = 0.1                                   # seconds per block
 FRAMES = int(SAMPLE_RATE * BLOCK)
@@ -42,7 +44,9 @@ def _read(s):
         if time.time() > end:
             raise MicLost("the microphone stopped sending sound")
         time.sleep(0.005)
-    return s.read(FRAMES)[0]
+    block = s.read(FRAMES)[0]
+    levels.heard(_rms(block), _threshold)            # for the orb
+    return block
 
 
 def find_mic() -> bool:

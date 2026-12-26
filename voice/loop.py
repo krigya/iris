@@ -8,6 +8,7 @@ Any UI (terminal, overlay orb) passes an object with these methods:
     confirm(question)    she needs a yes or no; None when nothing is waiting
     notice(text)         something he should know, in plain words
     hint(text)           the same, but not worth opening a window for
+    problem(text)        something's broken (shown on the orb); None when it's working again
     log(msg)             status / latency lines
 Requests themselves are answered in session.py, shared with the chat window.
 """
@@ -108,6 +109,7 @@ class VoiceLoop:
     def _start_ollama(self):
         """She can't think without it. Skipped if every model is hosted."""
         if ollama.uses_ollama() and not ollama.start():
+            self.ui.problem("Ollama couldn't be started.")
             self.ui.notice("I couldn't start Ollama, so I can't answer much yet. Try opening it from the Start menu.")
 
     # ---------- microphone comes and goes ----------
