@@ -1,5 +1,6 @@
 """Sleep, quit, filler and echo tests, using things Whisper really heard. No mic or GPU needed:
     python -m unittest tests.test_voice -v"""
+import sys
 import unittest
 from unittest import mock
 
@@ -168,6 +169,26 @@ class Opening(SkillBase):
             skills.handle(t)
             self.assertEqual(self.opened, ["https://www.google.com/search?q=honey+bun+recipes"], t)
         self.assertIsNone(skills.handle("search it up on google"))
+
+
+class Speed(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_windows_grants_full_speed(self):
+        from speed import full_speed
+        self.assertTrue(full_speed())
+
+
+class Sums(SkillBase):
+    def test_exact(self):
+        for t, want in {"what's 17 times 24": "408.", "whats 15% of 80": "12.", "calculate (3+4)*2": "14.", "2^10": "1,024.",
+                        "what is 10 divided by 4": "2.5.", "what's the square root of 144": "12.", "12 x 12": "144.",
+                        "is 391 prime?": "No, 391 is 17 times 23.", "is 97 prime": "Yes, 97 is prime.", "what's 1,200 plus 34": "1,234."}.items():
+            self.assertEqual(skills.handle(t), want, t)
+
+    def test_the_rest_goes_to_the_brain(self):
+        for t in ("what's 2 eV in joules", "3 body problem", "9 ** 9 ** 9", "1/0", "2026", "what is 5", "10 downing street",
+                  "2-3 sentences on pulsars", "__import__('os')"):
+            self.assertIsNone(skills.handle(t), t)
 
 
 class MoreWordings(SkillBase):

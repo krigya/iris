@@ -81,4 +81,4 @@ def handle(text: str, remote: bool = False) -> str | None:
     return None
 
 
-from . import model, clock, timers, reminders, media, keys, usage, weather, briefing, remember, undo, opening  # noqa: E402,F401  (registration order = priority)
+from . import model, clock, timers, reminders, media, keys, usage, weather, briefing, remember, undo, opening, sums  # noqa: E402,F401  (registration order = priority)

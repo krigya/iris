@@ -46,7 +46,7 @@ py -3.12 -m venv .venv
 python -m pip install -r requirements.txt
 copy .env.example .env
 copy memory\profile.example.md memory\profile.md
-ollama pull qwen3-vl:8b-instruct
+ollama pull qwen3.5:4b
 python voice_main.py            # terminal version, prints latency lines
 python install_iris.py          # 'Iris' shortcut: tray icon + floating orb, no terminal
 ```

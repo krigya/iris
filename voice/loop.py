@@ -23,6 +23,7 @@ import skills.briefing
 import skills.timers
 from brain import Brain, ollama
 from session import Session
+from speed import full_speed
 from tools import confirm, window
 from . import intent
 from .mic import SAMPLE_RATE, SILENCE_END, MicLost, calibrate, find_mic, record_utterance
@@ -102,6 +103,8 @@ class VoiceLoop:
     # ---------- startup ----------
     def setup(self):
         s = self.session
+        if not full_speed():
+            self.ui.log("[speed] Windows wouldn't give full speed; replies may start late")
         self.ui.state("loading")
         self.ui.log("Loading...")
         starting = threading.Thread(target=self._start_ollama, daemon=True)

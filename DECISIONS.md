@@ -4,7 +4,7 @@
 |---|---|
 | Ollama base URL is `http://127.0.0.1:11434`, never `localhost` | Windows tries IPv6 first and waits ~2 s per new connection. This was the cause of a 2.2 s brain delay. |
 | Local Qwen calls send `thinking={"type": "disabled"}` | Ollama's Anthropic-compatible API ignores `think: false`; hidden reasoning added 2-9 s per reply. Measured with `bench.py`. |
-| Brain is `qwen3-vl:8b-instruct` (not the default `qwen3-vl:8b`) | The default tag is the thinking variant, which can't turn thinking off and sometimes returned empty replies. |
+| Brain is `qwen3.5:4b` (since 26 Dec 2026; was `qwen3-vl:8b-instruct`) | Same score on `replay.py` (120 of 126 each) at about 4.2 GB of GPU memory instead of 8.0. The 9B scored no better, Gemma 4 E4B claimed actions without doing them, and Gemma 4 26B needed 14 GB of normal memory. |
 | Current time + current window go in each user message, not the system prompt | Keeps the system prompt identical between calls so Ollama's prompt cache is reused. |
 | Whisper `large-v3-turbo` on GPU | `small.en` misheard short commands ("open" -> "opened"). GPU contention was NOT the cause of the old delay (the localhost issue was). |
 | Replies are streamed and spoken sentence by sentence; sentence split needs a space after punctuation | So she starts talking early, and "0.5772" isn't split at the decimal point. |
@@ -57,3 +57,9 @@
 | The model only suggests memories; code accepts one only if its quote is in his messages and it adds no new detail | A small model invents. A false memory is worse than a missing one, because she repeats it for months. |
 | What she knows in every prompt has a fixed size; everything else is searched | Memory can grow for years without slowing replies or pushing the conversation out of the context window. |
 | Diary entries are "recent" by date, not by position | The 21 Dec entry was read as Christmas Day. |
+| Whisper runs as `int8_float16` | Same words and speed as `float16`, 1.1 GB instead of 2.35. |
+| Thinking stays off, even for hard questions | On the 4B it took 13 s instead of 3 s and scored no better. |
+| Iris asks Windows for full speed (`speed.py`) | Windows slows background programs: her voice took 2.25 s a sentence instead of 0.24 s. |
+| Clear requests are done in code (open, search, sums, look-ups) before the brain | It raised both models from about 84% to 95%, more than any change of model did. |
+| The brain's GPU memory is freed during full-screen games | He games on the same card. She loads again when asked or when the game ends. |
+| Change the model only if `replay.py --runs 2` says it's as good | Some of its questions were used to fix bugs, so 95% is a comparison, not a promise about new requests. |

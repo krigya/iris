@@ -11,7 +11,7 @@ BASE_URL = os.getenv("ANTHROPIC_BASE_URL")
 FAST_MODEL = os.getenv("IRIS_FAST_MODEL", "claude-haiku-5-5")
 SMART_MODEL = os.getenv("IRIS_SMART_MODEL", "claude-sonnet-5-5")
 
-VISION_MODEL = os.getenv("IRIS_VISION_MODEL") or ("qwen3-vl:8b-instruct" if BASE_URL else SMART_MODEL)
+VISION_MODEL = os.getenv("IRIS_VISION_MODEL") or SMART_MODEL
 # What the values mean (providers, API keys, fallbacks): models.py
 
 MEMORY_DIR = ROOT / "memory"

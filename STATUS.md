@@ -5,7 +5,7 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 ## Setup
 - Windows 11, HP OMEN 35L, RTX 5070 Ti 16 GB. Python 3.12 venv at C:\dev\iris\.venv.
 - Use `python -m pip ...` (Smart App Control blocks pip.exe).
-- Brain: Ollama `qwen3-vl:8b-instruct` (vision + tools) via the Anthropic SDK at `http://127.0.0.1:11434`, thinking disabled.
+- Brain: Ollama `qwen3.5:4b` (vision + tools) via the Anthropic SDK at `http://127.0.0.1:11434`, thinking disabled.
 - Ollama env: `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_CONTEXT_LENGTH=8192`.
 - Voice: faster-whisper `large-v3-turbo` on GPU; Kokoro TTS (`af_heart`, American female); Piper/Windows voice as fallbacks.
 - Launch: "Iris" shortcut -> `pythonw iris_app.py` (tray icon + floating orb). `voice_main.py` = terminal/debug version with latency lines. Log: `memory/iris.log`.
@@ -81,5 +81,15 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - Old chat is trimmed by size, so it always fits the model's 8,192 tokens.
 - All tests: `python run_tests.py`
 
+## Speed and GPU (26 Dec)
+- All of Iris uses about 5.5 GB of GPU memory (was about 10.4), and frees the brain's share in full-screen games (`brain/gpu.py`).
+- Voice starts 1.1 to 1.5 s after he stops talking.
+- `python replay.py --runs 2 --show` scores her on realistic requests with every action faked; `--model ollama/...` compares models.
+
+## His day
+- Reminders, weather (`IRIS_CITY`), morning briefing, "undo that", "actually make it 30", exact sums. She restarts herself after a crash.
+- **Moodle's calendar link returns 403**, so deadlines don't work until he makes a new one.
+- Windows startup is switched off for Iris and the tracker since 11 Dec, so nothing is recorded unless Iris is open.
+
 ## Next up
-Replay test of real past commands. Then rebuild the Telegram bridge.
+Try all of this by hand (mic, a real game). Then better hearing: end-of-speech detection and echo cancellation.
