@@ -17,6 +17,9 @@ class ConsoleUI:
     def confirm(self, question):
         pass
 
+    def hint(self, text):
+        print(f"\n* {text}")
+
     def notice(self, text):
         print(f"\n* {text}")
 

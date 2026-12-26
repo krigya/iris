@@ -30,6 +30,14 @@ FRIENDLY = {
 _TITLE_SUFFIX = re.compile(r"\s+[-–—]\s+(Google Chrome|Microsoft​? Edge|Visual Studio Code|Notepad|Word|Excel|PowerPoint)$")
 
 
+# The desktop, taskbar, tray and Alt+Tab all belong to explorer.exe, but they aren't File Explorer.
+_SHELL_TITLES = {"", "program manager", "task switching", "task view", "system tray overflow window.", "start", "search"}
+
+
+def is_shell(app: str, title: str) -> bool:
+    return app == "File Explorer" and title.strip().lower() in _SHELL_TITLES
+
+
 def _connect():
     con = sqlite3.connect(DB_PATH, timeout=30)
     con.execute("CREATE TABLE IF NOT EXISTS sessions (start REAL, end REAL, app TEXT, title TEXT)")
@@ -115,7 +123,7 @@ def run_forever(log=print):
                 record("idle", "")
             else:
                 app, title = _foreground()
-                if title != CHAT_TITLE:                   # typing to Iris isn't what he's working on
+                if title != CHAT_TITLE and not is_shell(app, title):     # neither is something he's working on
                     record(app, clean_title(app, title))
         except Exception as e:
             log(f"[activity] error: {e}")
@@ -130,14 +138,26 @@ def start_tracker():
 
 
 def current() -> str:
-    """What he's doing right now, e.g. 'Chrome: PHAS0004_2024_PST4.pdf (12 min)'."""
+    """What he's doing right now, e.g. 'Chrome: PHAS0004_2024_PST4.pdf (12 min)'. Empty if he's just at the desktop."""
+    app = title = None
+    if sys.platform == "win32":
+        from tools import window
+        hwnd = window.target()                             # the live window; the log can be 15 s behind
+        if not hwnd:
+            return ""
+        app, title = _foreground(hwnd)
+        if is_shell(app, title):
+            return ""
+        title = clean_title(app, title)
     try:
         con = _connect()
         row = con.execute("SELECT start, end, app, title FROM sessions ORDER BY rowid DESC LIMIT 1").fetchone()
         con.close()
     except Exception:
-        return ""
-    if not row or time.time() - row[1] > INTERVAL * 4:
+        row = None
+    if app is not None and (not row or (row[2], row[3]) != (app, title) or time.time() - row[1] > INTERVAL * 4):
+        return app + (f": {title}" if title else "")
+    if not row or time.time() - row[1] > INTERVAL * 4 or is_shell(row[2], row[3]):
         return ""
     mins = int((row[1] - row[0]) / 60)
     return f"{row[2]}" + (f": {row[3]}" if row[3] else "") + (f" ({mins} min)" if mins else "")
@@ -162,7 +182,7 @@ def summary(start: datetime, end: datetime, max_lines: int = 25) -> str:
     by_app, blocks = defaultdict(float), []
     for a, b, app, title in rows:
         a, b = max(a, s), min(b + INTERVAL, e)
-        if b <= a:
+        if b <= a or is_shell(app, title):
             continue
         by_app[app] += b - a
         if blocks and blocks[-1]["app"] == app and a - blocks[-1]["end"] < 120:

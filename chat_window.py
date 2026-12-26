@@ -6,10 +6,11 @@ import sys
 import tkinter as tk
 from tkinter import font as tkfont
 
+import chat_edit
 import config
 from chat_format import render
 from memory.activity import CHAT_TITLE
-from tools import confirm
+from tools import confirm, window
 
 BG, PANEL, BUBBLE, FIELD = "#0f1118", "#151824", "#2a3166", "#1b1f2e"
 TEXT, DIM, ACCENT, AMBER = "#e8eaf2", "#8b91a5", "#4cc9f0", "#ffb547"
@@ -99,7 +100,10 @@ class ChatWindow:
         self.state_lbl = tk.Label(h, bg=PANEL, fg=DIM, font=self.fonts["small"])
         self.state_lbl.pack(side="left", padx=8)
         self.speak_btn = self._button(h, "", self._toggle_speak, bg=PANEL)
-        self.speak_btn.pack(side="right", padx=10)
+        self.speak_btn.pack(side="right", padx=(0, 10))
+        self.pin_btn = self._button(h, "", self._toggle_pin, bg=PANEL)
+        self.pin_btn.pack(side="right")
+        self._show_pin()
 
         self.bottom = b = tk.Frame(w, bg=BG)
         b.pack(side="bottom", fill="x")
@@ -108,6 +112,7 @@ class ChatWindow:
         self.entry = e = tk.Text(b, height=1, wrap="word", bg=FIELD, fg=TEXT, insertbackground=ACCENT, relief="flat",
                                  bd=0, highlightthickness=0, font=self.fonts["body"], undo=True)
         e.pack(side="left", fill="x", expand=True)
+        chat_edit.setup(e)
         e.bind("<Return>", self._enter)
         e.bind("<KP_Enter>", self._enter)
         e.bind("<Shift-Return>", lambda ev: None)     # a new line, as normal
@@ -188,6 +193,7 @@ class ChatWindow:
             else:
                 self.win.deiconify()
             self._frame_style()
+            window.own("chat", int(self.win.wm_frame(), 16))
         elif self.win.state() == "iconic" and focus:
             self.win.deiconify()
         if focus:
@@ -259,6 +265,26 @@ class ChatWindow:
         save_settings(speak=self.settings["speak"])
         self._show_speak()
 
+    @property
+    def pinned(self) -> bool:
+        return self.settings.get("pin", True)
+
+    def _toggle_pin(self):
+        self.settings["pin"] = not self.pinned
+        save_settings(pin=self.settings["pin"])
+        self._show_pin()
+
+    def _show_pin(self):
+        self.pin_btn.config(text="Pin: on" if self.pinned else "Pin: off", fg=ACCENT if self.pinned else DIM)
+        self.stay_on_top(True)
+
+    def stay_on_top(self, allowed: bool):
+        """Above other windows while pinned, except over a full-screen game or video."""
+        want = self.pinned and allowed
+        if want != getattr(self, "_on_top", None):
+            self._on_top = want
+            self.win.attributes("-topmost", want)
+
     def _show_speak(self):
         on = bool(self.settings.get("speak"))
         self.speak_btn.config(text="Speak: on" if on else "Speak: off", fg=ACCENT if on else DIM)
@@ -286,6 +312,8 @@ class ChatWindow:
                 self.streaming = False
                 if self.reply:
                     self.reply.dirty = True             # code blocks get their copy buttons now
+        elif kind == "hint":                             # like a notice, but never opens the window
+            self._add(Message("note", val))
         elif kind == "notice":
             self._add(Message("note", val))
         elif kind == "confirm":
@@ -352,8 +380,16 @@ class ChatWindow:
 
     def _key_in_message(self, event):
         """Messages are read-only. Copying works; anything he types goes to the text box."""
-        if event.state & 0x4 or event.keysym in ("Up", "Down", "Left", "Right", "Prior", "Next", "Escape"):
-            return "break" if event.keysym.lower() in ("v", "x") else None
+        key = event.keysym.lower()
+        if event.state & 0x4 and not event.state & 0x20000:       # Ctrl, but not AltGr
+            if key == "v":
+                self.entry.focus_set()
+                self.entry.event_generate("<<Paste>>")
+            elif key == "a":
+                event.widget.tag_add("sel", "1.0", "end-1c")
+            return None if key in ("c", "insert") else "break"
+        if key in ("up", "down", "left", "right", "prior", "next", "home", "end", "escape", "shift_l", "shift_r"):
+            return None
         if event.char and event.char.isprintable():
             self.entry.focus_set()
             self.entry.insert("insert", event.char)

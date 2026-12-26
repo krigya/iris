@@ -60,6 +60,9 @@ class OverlayUI:
     def notice(self, text):
         self.q.put(("notice", text))
 
+    def hint(self, text):
+        self.q.put(("hint", text))
+
     def open_chat(self):
         self.q.put(("open_chat", None))
 
@@ -107,6 +110,8 @@ class Overlay:
         root.update_idletasks()
         self._click_through(root, 0x20)
         self._click_through(orb, 0)
+        window.own("subtitles", int(root.wm_frame(), 16))
+        window.own("orb", int(orb.wm_frame(), 16))
         root.after(33, self.tick)
 
     @staticmethod
@@ -175,6 +180,7 @@ class Overlay:
         self.frame += 1
         if self.frame % 15 == 1:                            # twice a second is plenty for this
             self.hidden = window.full_screen()
+            self.chat.stay_on_top(not self.hidden)
         alpha = 0.96 if visible else 0.0 if self.hidden else 0.55
         if alpha != self.orb_alpha:
             self.orb.attributes("-alpha", alpha)

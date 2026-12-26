@@ -7,6 +7,7 @@ import time
 import anthropic
 
 import config
+import models
 from brain.brain import Cancelled
 from tools import confirm
 from voice import intent
@@ -26,6 +27,10 @@ def plain_error(e: Exception) -> str:
     if isinstance(e, anthropic.APIError):
         return "The model had a problem answering. Try again in a moment."
     return "Something went wrong there. The details are in the log."
+
+
+WAITING_LINES = ("Let me take a look.", "Give me a moment.", "On it.", "")      # said before the answer
+SLOW_AFTER = 6.0                   # seconds with no answer before she says why
 
 
 class Request:
@@ -84,6 +89,9 @@ class Session:
             self.ui.state("thinking")
             self.ui.reply_start(typed)
             said = []
+            slow = threading.Timer(SLOW_AFTER, self._explain_wait, (req,))
+            slow.daemon = True
+            slow.start()
 
             def out():
                 gen = self._pieces(text, typed, req)
@@ -93,6 +101,8 @@ class Session:
                             break
                         if first_piece:
                             first_piece()
+                        if piece.strip() not in WAITING_LINES:
+                            slow.cancel()                # a real answer has started
                         said.append(piece)
                         self.ui.reply_piece(piece)
                         yield piece
@@ -115,6 +125,7 @@ class Session:
                     for _ in out():
                         pass
             finally:
+                slow.cancel()
                 self.speaking = False
                 if speak:
                     self.last_reply, self.spoke_until = "".join(said), time.time()
@@ -125,6 +136,17 @@ class Session:
         if self.quitting:
             self.on_quit()
         return captured
+
+    def _explain_wait(self, req):
+        """Nothing for a while: say why, so "thinking" never looks like she's frozen."""
+        from brain import ollama
+        fast = models.slot("fast")
+        if req.cancel.is_set() or self.current is not req:
+            return
+        if fast.local and not ollama.loaded(fast.model):
+            self.ui.hint("The model is still loading. After Ollama restarts or updates this can take a minute.")
+        else:
+            self.ui.hint("Still working on it. Press Stop if you don't want to wait.")
 
     def _pieces(self, text, typed, req):
         answer = confirm.answer(text)

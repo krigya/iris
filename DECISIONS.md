@@ -46,3 +46,5 @@
 | Hands and screenshots use the last window that wasn't Iris (`tools/window.py`) | Her chat window is in front while he types, so "type this here" would paste into the chat box. |
 | The orb stays visible (dim) when idle and takes clicks; subtitles still let clicks through; both the orb and pop-ups stay out of full-screen apps | Left-click opens the chat, and a game must never lose focus. |
 | Formulae in the chat are Unicode (x², ∫, √) | Needs no extra package; typeset maths would mean adding matplotlib. |
+| Iris starts `ollama serve`, not the Ollama tray app | The tray app updates and restarts itself; on 26 Dec it did that mid-question and she looked frozen for over a minute. |
+| His window isn't mentioned to the model at all for greetings and small talk | The 8B model comments on it ("You're in File Explorer...") even when told not to. |

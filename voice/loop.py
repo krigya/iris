@@ -7,6 +7,7 @@ Any UI (terminal, overlay orb) passes an object with these methods:
     busy(on)             a request is running (it can be stopped)
     confirm(question)    she needs a yes or no; None when nothing is waiting
     notice(text)         something he should know, in plain words
+    hint(text)           the same, but not worth opening a window for
     log(msg)             status / latency lines
 Requests themselves are answered in session.py, shared with the chat window.
 """

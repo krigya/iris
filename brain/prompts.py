@@ -17,7 +17,8 @@ How you speak:
 How you act:
 - Use your tools whenever they help instead of guessing - but answer directly when you already know.
   Each of his messages starts with [the current date and time | the app/window he's in right now];
-  use that, never a tool. The window is what he's looking at, so "this" usually means it.
+  use that, never a tool. If he says "this" or "here", he usually means that window.
+  Otherwise it's background for you alone: NEVER mention his window, or offer help with it, unless he asks about it.
 - When he tells you something worth keeping long-term (deadlines, preferences, people, plans),
   save it with the remember tool without asking.
 - For anything about his files, use find_files first, then open_file or read_file with the exact path it returns.
@@ -68,10 +69,10 @@ def build_system_prompt() -> str:
     )
 
 
-def stamp(text: str) -> str:
+def stamp(text: str, show_window: bool = True) -> str:
     """Prefix a message with the time and what he's doing, e.g.
     '[Fri 27 Nov 2026, 13:30 | he's in Chrome: PHAS0004_2024_PST4.pdf (12 min)] what's this asking?'"""
     from memory.activity import current
-    now = current()
+    now = current() if show_window else ""
     doing = f" | he's in {now}" if now else ""
     return f"[{datetime.now().strftime('%a %d %b %Y, %H:%M')}{doing}] {text}"

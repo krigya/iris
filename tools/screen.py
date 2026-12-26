@@ -41,7 +41,8 @@ def screenshot_b64(cx: int, cy: int) -> str:
         mons = s.monitors[1:]
         mon = next((m for m in mons if m["left"] <= cx < m["left"] + m["width"]
                     and m["top"] <= cy < m["top"] + m["height"]), mons[0])
-        shot = s.grab(mon)
+        with window.out_of_shot():
+            shot = s.grab(mon)
     img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
     return encode(img)
 

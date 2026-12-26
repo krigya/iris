@@ -4,8 +4,10 @@ import ctypes
 import os
 import sys
 import time
+from contextlib import contextmanager
 
 WIN = sys.platform == "win32"
+_own: dict[str, int] = {}         # Iris's own windows, kept out of her screenshots
 _last = 0                         # the last window in front that wasn't Iris
 
 
@@ -27,20 +29,44 @@ def ours(hwnd: int) -> bool:
     return bool(hwnd) and _pid(hwnd) == os.getpid()
 
 
+# Parts of Windows itself. Clicking her tray icon puts one of these in front, but it's never what he means by "here".
+SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+         "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame"}
+
+
+def _class(hwnd: int) -> str:
+    name = ctypes.create_unicode_buffer(64)
+    _u().GetClassNameW(ctypes.c_void_p(hwnd), name, 64)
+    return name.value
+
+
+def his(hwnd: int) -> bool:
+    """A real app window: not Iris, not the taskbar, tray or desktop."""
+    return bool(hwnd) and not ours(hwnd) and _class(hwnd) not in SHELL
+
+
+def usable(hwnd: int) -> bool:
+    """Still open, and not minimised or closed to the background."""
+    return bool(hwnd) and bool(_u().IsWindow(ctypes.c_void_p(hwnd))) and bool(_u().IsWindowVisible(ctypes.c_void_p(hwnd))) \
+        and not _u().IsIconic(ctypes.c_void_p(hwnd))
+
+
 def track():
-    """Called often by the UI: remember the last window that isn't Iris."""
+    """Called often by the UI: remember the last app window he used."""
     global _last
     h = _front()
-    if h and not ours(h):
+    if his(h):
         _last = h
 
 
 def target() -> int:
     """The window he means by "here"."""
+    if not WIN:
+        return 0
     h = _front()
-    if h and not ours(h):
+    if his(h):
         return h
-    return _last if _last and WIN and _u().IsWindow(ctypes.c_void_p(_last)) else 0
+    return _last if usable(_last) else 0
 
 
 def activate(hwnd: int | None = None) -> bool:
@@ -60,6 +86,28 @@ def activate(hwnd: int | None = None) -> bool:
     return _front() == hwnd
 
 
+def own(name: str, hwnd: int):
+    _own[name] = hwnd
+
+
+@contextmanager
+def out_of_shot():
+    """Her windows are invisible to screenshots taken inside this, so a pinned chat doesn't hide what he's asking
+    about. He still sees them, and his own screenshots and screen shares aren't affected afterwards."""
+    done = []
+    try:
+        if WIN:
+            for h in _own.values():
+                if _u().SetWindowDisplayAffinity(ctypes.c_void_p(h), 0x11):      # WDA_EXCLUDEFROMCAPTURE
+                    done.append(h)
+            if done:
+                time.sleep(0.06)                          # let Windows redraw once
+        yield
+    finally:
+        for h in done:
+            _u().SetWindowDisplayAffinity(ctypes.c_void_p(h), 0)
+
+
 def full_screen() -> bool:
     """Is a game or video covering the whole monitor?"""
     if not WIN:
@@ -68,9 +116,7 @@ def full_screen() -> bool:
     h = _front()
     if not h or ours(h):
         return False
-    name = ctypes.create_unicode_buffer(64)
-    _u().GetClassNameW(ctypes.c_void_p(h), name, 64)
-    if name.value in ("Progman", "WorkerW", "Shell_TrayWnd"):       # the desktop itself
+    if _class(h) in SHELL:                                 # the desktop itself
         return False
 
     class MONITORINFO(ctypes.Structure):

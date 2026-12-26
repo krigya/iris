@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
                   mock.patch("config.VISION_MODEL", self.vision), mock.patch("config.log"),
                   mock.patch.object(bb, "start_background_indexer"), mock.patch.object(bb.activity, "start_tracker"),
                   mock.patch.object(bb.daily, "start_diary_writer"), mock.patch.object(bb.daily, "log_turn"),
-                  mock.patch.object(bb, "stamp", lambda t: t), mock.patch.object(bb, "run_tool", tool),
+                  mock.patch.object(bb, "stamp", lambda t, show_window=True: t if show_window else f"[no window] {t}"), mock.patch.object(bb, "run_tool", tool),
                   mock.patch.object(bb.screen, "capture", lambda: ("Window", "aW1n")),
                   mock.patch("memory.activity.current", lambda: "Notepad: essay"),
                   mock.patch("tools.hands.paste_text", lambda t: self.pasted.append(t) or "Typed 5 characters into Notepad."),
@@ -241,6 +241,44 @@ class Honesty(Base):
         self.assertTrue(self.brain.chat("make things calmer").endswith("I can't do that yet."))
         self.assertNotIn("50%", json.dumps([m["content"] for m in self.brain.history], default=str))
         self.assertEqual([m["role"] for m in self.brain.history], ["user", "assistant"])
+
+
+class SmallTalk(Base):
+    def test_window_is_left_out(self):
+        for t in ("hi", "hey iris how are you?", "Thanks!", "How\u2019s it going?", "good morning iris"):
+            self.brain.chat(t)
+            self.assertIn("[no window]", json.dumps(self.sent()["messages"][-1]), t)
+        for t in ("hi, what is this about", "how are you calculating this", "what app am I in"):
+            self.brain.chat(t)
+            self.assertNotIn("[no window]", json.dumps(self.sent()["messages"][-1]), t)
+
+
+class CurrentWindow(unittest.TestCase):
+    """26 Dec: "hi" got "You're in File Explorer's system tray overflow". He wasn't."""
+
+    def current(self, app, title, hwnd=5):
+        from memory import activity
+        with mock.patch("tools.window.target", return_value=hwnd), \
+             mock.patch.object(activity, "_foreground", return_value=(app, title)), \
+             mock.patch.object(activity, "_connect", side_effect=OSError):
+            return activity.current()
+
+    def test_windows_itself_is_not_file_explorer(self):
+        for title in ("System tray overflow window.", "Program Manager", "Task Switching", ""):
+            self.assertEqual(self.current("File Explorer", title), "", title)
+        self.assertEqual(self.current("File Explorer", "Downloads - File Explorer"), "File Explorer: Downloads - File Explorer")
+        self.assertEqual(self.current("Notepad", "notes.txt"), "Notepad: notes.txt")
+        self.assertEqual(self.current("Notepad", "x", hwnd=0), "")
+
+    def test_the_tray_is_never_the_target(self):
+        from tools import window
+        with mock.patch.object(window, "WIN", True), mock.patch.object(window, "ours", return_value=False), \
+             mock.patch.object(window, "usable", return_value=True), mock.patch.object(window, "_last", 0), \
+             mock.patch.object(window, "_front", side_effect=[7, 8, 8]), \
+             mock.patch.object(window, "_class", side_effect=lambda h: {7: "Notepad", 8: "TopLevelWindowForOverflowXamlIsland"}[h]):
+            window.track()
+            window.track()
+            self.assertEqual(window.target(), 7)
 
 
 if __name__ == "__main__":

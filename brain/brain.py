@@ -1,5 +1,7 @@
 """The core of Iris. Every interface (terminal, voice, phone) talks to this."""
 import re
+import threading
+import time
 
 import anthropic
 
@@ -67,6 +69,14 @@ DEEP = re.compile(
     r"\b(explain|analy[sz]e|derive|derivation|compare|debug|summari[sz]e|prove|proof|strategy|code|essay|"
     r"step by step|plan (a|an|my|the|out|for|me)|write (me |us )?(a|an|the|some|my)|"
     r"think (hard|harder|carefully)|(smart|smarter|big|bigger|better) (model|brain))\b", re.IGNORECASE)
+
+
+# Greetings and small talk. She isn't told his window for these: a small model can't resist commenting on it.
+SMALL_TALK = re.compile(
+    r"(?:(?:hi|hey|hello|yo|hiya|sup|good (?:morning|afternoon|evening|night)|morning|evening|thanks|thank you|cheers|"
+    r"(?:so )?how(?:'s| is| are)? (?:you|it going|things|life|your day)(?: doing| going)?(?: today| tonight)?|how you doing(?: today)?|"
+    r"what's up|whats up|are you there|you there|can you hear me|talk to me|iris|mate|there|nice|cool|great|good|bye|"
+    r"goodbye|see you(?: later)?|sorry|lol|haha)[\s,.!?]*)+", re.IGNORECASE)
 
 
 def wants_typing(text: str) -> bool:
@@ -209,6 +219,27 @@ class Brain:
                                         messages=[{"role": "user", "content": stamp("hi")}])
         except Exception as e:
             print(f"[brain] warm-up failed: {e}")
+        self._warm_up_eyes()
+
+    def _warm_up_eyes(self):
+        """The first picture after the model loads takes 10-15 s, so look at one now, in the background."""
+        vision = models.slot("vision")
+        if not vision.local:
+            return
+
+        def look():
+            try:
+                from PIL import Image
+                t = time.time()
+                vision.client.messages.create(**{**vision.params(), "max_tokens": 1}, messages=[
+                    {"role": "user", "content": [
+                        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                     "data": screen.encode(Image.new("RGB", (1920, 1080), "white"))}},
+                        {"type": "text", "text": "ok"}]}])
+                config.log(f"[brain] ready to look at the screen ({time.time() - t:.1f}s)")
+            except Exception as e:
+                config.log(f"[brain] couldn't warm up vision: {type(e).__name__}: {e}")
+        threading.Thread(target=look, daemon=True, name="iris-warm-eyes").start()
 
     def _write_and_type(self, user_text: str, content, slot: models.Slot, cancel=None) -> str:
         """Generate the text to insert (no tools, no chat), paste it at his cursor, and say it's done."""
@@ -276,7 +307,8 @@ class Brain:
             return
         self._tidy_last_turn()
         slot = self.pick_slot(user_text, force_deep)
-        content = stamp(user_text) + (TYPED_NOTE if typed else "")
+        content = (stamp(user_text, show_window=False) if SMALL_TALK.fullmatch(user_text.strip().replace("’", "'"))
+                   else stamp(user_text)) + (TYPED_NOTE if typed else "")
         if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
             yield "Let me take a look.\n"
             print("\n[tool] screenshot (automatic)")

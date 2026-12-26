@@ -149,6 +149,31 @@ class Stop(Base):
         self.assertEqual(self.pasted, [])
 
 
+class SlowAnswer(Base):
+    def test_says_why(self):
+        for loaded, words in ((False, "still loading"), (True, "Still working")):
+            hold = threading.Event()
+
+            def chat_stream(text, **k):
+                yield "Let me take a look.\n"               # not an answer yet
+                hold.wait(3)
+                yield "Here."
+            self.s.brain = mock.Mock(chat_stream=chat_stream, last_said=[])
+            with mock.patch.object(sess, "SLOW_AFTER", 0.05), mock.patch("brain.ollama.loaded", return_value=loaded):
+                self.s.submit("what's on my screen")
+                wait_for(lambda: any(words in h for h in self.ui.of("hint")))
+                hold.set()
+                wait_for(lambda: "Here." in self.ui.of("reply_piece"))
+                wait_for(lambda: self.ui.of("busy")[-1] is False)
+            self.ui.events.clear()
+
+    def test_quiet_when_quick(self):
+        with mock.patch.object(sess, "SLOW_AFTER", 0.2):
+            self.typed("tell me a joke")
+            threading.Event().wait(0.3)
+        self.assertEqual(self.ui.of("hint"), [])
+
+
 class StopARealConnection(unittest.TestCase):
     """A server that starts a reply and then hangs, like a model stuck thinking."""
 
@@ -309,6 +334,47 @@ class Window(unittest.TestCase):
         for kind, val in [("heard", "hi"), ("reply_start", True), ("piece", "Hel"), ("piece", "lo"), ("busy", False)]:
             self.chat.handle(kind, val)
         self.assertEqual([(m.who, m.text) for m in self.chat.messages], [("you", "hi"), ("iris", "Hello")])
+
+
+    def edit(self, text, keys, at="end-1c"):
+        """Real key events on the real text box. | marks the cursor in the result."""
+        e = self.chat.entry
+        e.delete("1.0", "end")
+        e.insert("1.0", text)
+        e.mark_set("insert", at)
+        for k in keys:
+            script = e.bind(k)
+            self.assertTrue(script, k)
+            e.focus_force()
+            e.event_generate(k)
+        e.insert("insert", "|")
+        return e.get("1.0", "end-1c")
+
+    def test_shortcuts_work_like_other_apps(self):
+        self.chat.win.attributes("-alpha", 0.0)            # it needs the keyboard, but needn't be seen
+        self.chat.win.deiconify()
+        self.chat.win.update()
+        E = self.edit
+        self.assertEqual(E("open the big file", ["<Control-BackSpace>"]), "open the big |")
+        self.assertEqual(E("open the big file", ["<Control-BackSpace>"] * 2), "open the |")
+        self.assertEqual(E("it's here, ok", ["<Control-BackSpace>"] * 3), "it's |")
+        self.assertEqual(E("one two three", ["<Control-Delete>"], "1.0"), "|two three")
+        self.assertEqual(E("one two three", ["<Control-Left>"] * 2), "one |two three")
+        self.assertEqual(E("one two three", ["<Control-Right>"], "1.0"), "one |two three")
+        self.assertEqual(E("one two three", ["<Control-Shift-Left>", "<Control-Shift-Left>", "<Control-BackSpace>"]), "one |")
+        self.assertEqual(E("one two", ["<Control-a>", "<Control-BackSpace>"]), "|")
+        self.assertEqual(E("one two", ["<Control-BackSpace>", "<Control-z>"]).replace("|", ""), "one two")
+        self.assertEqual(E("one two", ["<Control-k>", "<Control-h>", "<Control-d>"], "1.0"), "|one two")
+
+    def test_pinned_by_default_and_remembered(self):
+        self.assertEqual(self.chat.win.attributes("-topmost"), 1)
+        self.chat.stay_on_top(False)                       # a full-screen game is in front
+        self.assertEqual(self.chat.win.attributes("-topmost"), 0)
+        self.chat.stay_on_top(True)
+        self.assertEqual(self.chat.win.attributes("-topmost"), 1)
+        self.chat._toggle_pin()
+        self.assertEqual(self.chat.win.attributes("-topmost"), 0)
+        self.assertFalse(json.loads(self.file.read_text())["pin"])
 
 
 class Format(unittest.TestCase):

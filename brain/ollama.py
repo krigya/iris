@@ -41,6 +41,15 @@ def reachable(timeout: float = 1.0) -> bool:
         return False
 
 
+def loaded(model: str) -> bool:
+    """Is it in GPU memory already? If not, the first reply has to wait for it."""
+    try:
+        with urllib.request.urlopen((_ollama_host() or models.OLLAMA_URL) + "/api/ps", timeout=1) as r:
+            return any(model in (m.get("model"), m.get("name")) for m in json.load(r).get("models") or [])
+    except Exception:
+        return False
+
+
 def start(cancel=None, wait: float = 25.0) -> bool:
     """Start Ollama hidden and wait until it answers. It keeps running after Iris quits, like the normal app."""
     if reachable():
