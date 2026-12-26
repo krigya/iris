@@ -44,7 +44,7 @@ TOOL = lambda name, **kw: {"type": "tool_use", "id": "call_1", "name": name, "in
 class Base(unittest.TestCase):
     """The real Anthropic SDK talking to a fake server, so headers, URLs and bodies are the real ones."""
     fast, smart, vision, base_url = QWEN, QWEN, QWEN, LOCAL
-    env = {}
+    env, code = {}, None
 
     def setUp(self):
         self.requests, self.replies, self.pasted, self.ran = [], [], [], []
@@ -69,7 +69,8 @@ class Base(unittest.TestCase):
         for p in [mock.patch.dict(os.environ, env), mock.patch.object(httpx.Client, "send", send),
                   mock.patch("config.BASE_URL", self.base_url), mock.patch("config.API_KEY", "ollama"),
                   mock.patch("config.FAST_MODEL", self.fast), mock.patch("config.SMART_MODEL", self.smart),
-                  mock.patch("config.VISION_MODEL", self.vision), mock.patch("config.log"),
+                  mock.patch("config.VISION_MODEL", self.vision), mock.patch("config.CODE_MODEL", self.code or self.fast),
+                  mock.patch("config.log"),
                   mock.patch.object(bb, "start_background_indexer"), mock.patch.object(bb.activity, "start_tracker"),
                   mock.patch.object(bb.daily, "start_diary_writer"), mock.patch.object(bb.daily, "log_turn"),
                   mock.patch.object(bb.learn, "start"),
@@ -310,6 +311,96 @@ class LooksUpFirst(unittest.TestCase):
             self.assertEqual(bb.look_up(t), want, t)
         for t in ("explain the first law", "what's the capital of Peru", "open the lab report", "tell me a joke"):
             self.assertIsNone(bb.look_up(t), t)
+
+
+def block(code):
+    return sse([TEXT(f"```python\n{code}\n```")])
+
+
+class Coding(Base):
+    code = "ollama/big:8b"
+    GOOD = "def double(x):\n    return 2 * x\n\n# checks\nassert double(2) == 4\nassert double(0) == 0"
+
+    def setUp(self):
+        super().setUp()
+        self.unloaded = []
+        for p in (mock.patch("brain.ollama.unload", self.unloaded.append), mock.patch.object(bb.Brain, "warm_up"),
+                  mock.patch("tools.window.full_screen", lambda: self.game)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.game = False
+
+    def ask(self, text, **k):
+        return "".join(self.brain.chat_stream(text, **k))
+
+    def test_fixes_its_own_mistake(self):
+        self.replies = [block("def double(x)\n    return x"), block(self.GOOD)]
+        out = self.ask("write a python function that doubles a number", typed=True)
+        self.assertIn("return 2 * x", out)
+        self.assertNotIn("assert", out)
+        self.assertIn("passes the 2 small checks", out)
+        self.assertIn("SyntaxError", json.dumps(self.sent()["messages"]))
+        self.assertEqual({r[1]["model"] for r in self.requests}, {"big:8b"})
+        self.assertEqual(self.unloaded, [QWEN])                        # never both at once
+        self.brain._give_back(reload=True)                             # what the timer does
+        self.assertEqual(self.unloaded, [QWEN, "big:8b"])
+        self.brain.warm_up.assert_called_once()
+
+    def test_honest_when_it_cannot_fix_it(self):
+        self.replies = [block("assert 1 == 2")] * 3
+        out = self.ask("write a python script", typed=True)
+        self.assertIn("Careful with this one", out)
+        self.assertIn("1 == 2 failed", out)
+        self.assertEqual(len(self.requests), 3)
+
+    def test_risky_code_is_shown_but_never_run(self):
+        self.replies = [block("import os\nos.remove('x')")]
+        out = self.ask("write a python script that deletes a file", typed=True)
+        self.assertIn("haven't run this, because it uses os", out)
+
+    def test_follow_up_changes_the_same_code(self):
+        self.replies = [block(self.GOOD), block(self.GOOD)]
+        self.ask("write a python function that doubles a number", typed=True)
+        self.ask("make it faster", typed=True)
+        self.assertIn("def double", json.dumps(self.sent()["messages"]))
+        self.assertEqual(self.sent()["model"], "big:8b")
+        self.assertEqual(self.unloaded, [QWEN])                        # kept for the change, not swapped twice
+        self.ask("tell me a joke", typed=True)
+        self.assertEqual((self.unloaded, self.sent()["model"]), ([QWEN, "big:8b"], QWEN))
+
+    def test_by_voice_it_is_shown_not_read_out(self):
+        self.replies, shown = [block(self.GOOD)], []
+        self.brain.show_code = shown.append
+        out = self.ask("write a python function that doubles a number", voice=True)
+        self.assertNotIn("def ", out)
+        self.assertIn("def double", shown[0])
+
+    def test_small_model_during_a_game(self):
+        self.game, self.replies = True, [block(self.GOOD)]
+        self.ask("write a python function that doubles a number", typed=True)
+        self.assertEqual((self.sent()["model"], self.unloaded), (QWEN, []))
+
+    def test_what_counts_as_coding(self):
+        for t in ("write me a python script to plot a sine wave", "code up a binary search", "can you make a function that sorts a list",
+                  "I need a script that renames files", "do that in python"):
+            self.assertTrue(self.brain._wants_code(t), t)
+        for t in ("explain this python code", "what does this function do", "open vs code", "write an essay about code", "make it louder",
+                  "what's the dress code", "write a paragraph on stellar evolution"):
+            self.assertFalse(self.brain._wants_code(t), t)
+
+
+class SafeRunner(unittest.TestCase):
+    def test_blocks_anything_that_reaches_out(self):
+        from brain import coder
+        for bad in ("import os", "import subprocess", "from socket import *", "open('x')", "eval('1')", "().__class__.__bases__",
+                    "import numpy as np\nnp.save('a', 1)", "__import__('os')", "import urllib.request", "from . import x",
+                    "import numpy as np\nnp.lib", "import json\njson.dump"):
+            self.assertEqual(coder.run(bad)[0], "not run", bad)
+        self.assertEqual(coder.run("print(sum(range(5)))"), ("ok", "10"))
+        self.assertIn("f(2) == {'a': 4} failed: the left side was 5, the right side was {'a': 4}",
+                      coder.run("def f(x):\n    return 5\nassert f(2) == {'a': 4}")[1])
+        with mock.patch.object(coder, "SECONDS", 1):
+            self.assertIn("still running", coder.run("while True: pass")[1])
 
 
 class SmallTalk(Base):

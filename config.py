@@ -12,6 +12,7 @@ FAST_MODEL = os.getenv("IRIS_FAST_MODEL", "claude-haiku-5-5")
 SMART_MODEL = os.getenv("IRIS_SMART_MODEL", "claude-sonnet-5-5")
 
 VISION_MODEL = os.getenv("IRIS_VISION_MODEL") or SMART_MODEL
+CODE_MODEL = os.getenv("IRIS_CODE_MODEL") or FAST_MODEL      # loaded only while she writes code, then unloaded
 # What the values mean (providers, API keys, fallbacks): models.py
 
 MEMORY_DIR = ROOT / "memory"

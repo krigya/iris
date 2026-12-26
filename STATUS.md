@@ -91,5 +91,10 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - **Moodle's calendar link returns 403**, so deadlines don't work until he makes a new one.
 - Windows startup is switched off for Iris and the tracker since 11 Dec, so nothing is recorded unless Iris is open.
 
+## Coding
+- "Write a python function that...": she writes it, runs it and fixes errors up to 3 times (`brain/coder.py`), and says what was and wasn't checked. "Make it faster" changes the same code for 15 minutes. By voice, the code goes to the chat window.
+- `IRIS_CODE_MODEL` is loaded only for this and swapped out after 45 s. In a full-screen game she uses the small model instead.
+- Weak spots: closed 3D meshes (0 of 12) and expression parsers. Always check physics code.
+
 ## Next up
 Try all of this by hand (mic, a real game). Then better hearing: end-of-speech detection and echo cancellation.

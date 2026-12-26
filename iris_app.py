@@ -61,6 +61,9 @@ class OverlayUI:
     def quit(self):
         self.q.put(("quit", None))
 
+    def code(self, block):
+        self.q.put(("code", block))
+
     def hint(self, text):
         self.q.put(("hint", text))
 
@@ -313,7 +316,7 @@ class Overlay:
             elif val not in RESTING:
                 self.show_until = now + 3600
             self.state = val
-        elif kind == "notice":
+        elif kind in ("notice", "code"):
             if not window.full_screen() and not self.chat.visible:
                 self.chat.show(focus=False)
         elif self.typed:

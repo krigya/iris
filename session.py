@@ -84,6 +84,8 @@ class Session:
     def run(self, text: str, typed: bool = False, speak: bool = True, on_first_audio=None, first_piece=None):
         """Answer one request. Returns the audio he interrupted her with, if any."""
         with self._lock:
+            if self.brain:
+                self.brain.show_code = self.ui.code
             req = self.current = Request()
             self.ui.busy(True)
             self.ui.heard(text, typed)

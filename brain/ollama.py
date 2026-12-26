@@ -15,7 +15,7 @@ import models
 
 
 def _local_slots() -> list:
-    return [s for s in map(models.slot, ("fast", "smart", "vision")) if s.local]
+    return [s for s in map(models.slot, ("fast", "smart", "code", "vision")) if s.local]
 
 
 def _ollama_host() -> str | None:
@@ -85,6 +85,17 @@ def start(cancel=None, wait: float = 25.0) -> bool:
             return True
         time.sleep(0.3)
     return False
+
+
+def unload(model: str):
+    """Take one model out of GPU memory. Never raises."""
+    try:
+        req = urllib.request.Request((_ollama_host() or models.OLLAMA_URL) + "/api/generate",
+                                     data=json.dumps({"model": model, "keep_alive": 0}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+    except Exception as e:
+        config.log(f"[ollama] couldn't unload {model}: {e}")
 
 
 def unload_models(timeout: float = 3.0) -> list[str]:

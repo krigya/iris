@@ -312,6 +312,8 @@ class ChatWindow:
                 self.streaming = False
                 if self.reply:
                     self.reply.dirty = True             # code blocks get their copy buttons now
+        elif kind == "code":                             # asked for by voice: shown here, not read aloud
+            self._add(Message("iris", val))
         elif kind == "hint":                             # like a notice, but never opens the window
             self._add(Message("note", val))
         elif kind == "notice":

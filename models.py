@@ -1,8 +1,9 @@
 """The model switchboard: which AI answers what, and where it runs.
 
-Three slots, set in .env:
+Four slots, set in .env:
   IRIS_FAST_MODEL     everyday replies, tools, the diary
   IRIS_SMART_MODEL    harder requests (explain, derive, compare, code...)
+  IRIS_CODE_MODEL     writing code (default: the fast model). A local one is loaded for the job, then unloaded.
   IRIS_VISION_MODEL   anything about the screen. Screenshots only ever go to this slot.
 
 Each value is a model name with an optional provider in front:
@@ -72,7 +73,7 @@ class Slot:
         """Hidden reasoning adds seconds, so it's off wherever that's allowed, except in a hosted smart slot."""
         if self.provider in ("ollama", "custom"):
             return True
-        if self.name == "smart":
+        if self.name in ("smart", "code"):
             return False
         return "claude" not in self.model or "haiku" in self.model     # other current Claude models refuse "disabled"
 
@@ -116,7 +117,7 @@ def _resolve(name: str, value: str) -> Slot:
 
 def slot(name: str) -> Slot:
     """The fast, smart or vision slot. One with no API key falls back to the fast slot."""
-    value = {"fast": config.FAST_MODEL, "smart": config.SMART_MODEL, "vision": config.VISION_MODEL}[name]
+    value = {"fast": config.FAST_MODEL, "smart": config.SMART_MODEL, "vision": config.VISION_MODEL, "code": config.CODE_MODEL}[name]
     s = _resolve(name, value)
     if s.api_key or name == "fast":
         return s
@@ -132,4 +133,4 @@ def sees_images(s: Slot) -> bool:
 
 
 def summary() -> str:
-    return " | ".join(f"{n}: {s.provider}/{s.model}" for n in ("fast", "smart", "vision") for s in [slot(n)])
+    return " | ".join(f"{n}: {s.provider}/{s.model}" for n in ("fast", "smart", "code", "vision") for s in [slot(n)])

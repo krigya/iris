@@ -108,6 +108,16 @@ def look_up(text: str) -> tuple[str, dict] | None:
     return None
 
 
+# Asking for code to be written or changed (not explained)
+CODING = re.compile(
+    r"^(?:.{0,40}\b)?(?:write|make|create|build|code|implement|give me|need|want|generate)\b.{0,80}\b(?:code|function|script|program|"
+    r"class|algorithm|python|numpy|simulation of|solver)\b|\b(?:in|using|with) python\b|\bcode (?:up|me)\b|"
+    r"\b(?:fix|debug|optimi[sz]e|refactor) (?:this|my|the) (?:code|function|script|program)\b", re.IGNORECASE)
+CODE_CHANGE = re.compile(r"\b(?:make it|change|add|fix|rename|optimi[sz]e|remove|instead|now|faster|shorter|simpler|it (?:doesn't|does not|didn't) work|"
+                         r"error|bug)\b", re.IGNORECASE)
+NOT_CODING = re.compile(r"\b(?:essay|paragraph|email|letter|report|story|poem|summary)\b|\b(?:dress|post|zip|door) ?code\b|^(?:what|how does|why|explain|when|who|is|are|does)\b|\bexplain\b|\b(?:open|remind|remember)\b", re.IGNORECASE)
+
+
 def wants_typing(text: str) -> bool:
     t = skills.normalise(text)                      # without "Hey, can you please ..."
     return bool(TYPE_INTENT.search(t)) and not NOT_TYPING.search(t)
@@ -143,6 +153,10 @@ class Brain:
         self.history: list[dict] = []
         self._warned = False
         self._stream = None
+        self._code: tuple | None = None             # (what he asked, the code, when), so "make it faster" works
+        self._borrowed: str | None = None           # the coding model, while it's in the fast model's place
+        self._swap_lock, self._swap_timer = threading.Lock(), None
+        self.show_code = None                       # set by the session: puts code on screen when he asked by voice
         self.room = config.HISTORY_CHARS            # characters of chat she keeps; more if the model has space
         self.last_said: list[str] = []
         start_background_indexer()
@@ -237,6 +251,103 @@ class Brain:
 
     def _index(self, msg: dict) -> int:
         return next(i for i, m in enumerate(self.history) if m is msg)
+
+    # ---------- code ----------
+    # The coding model takes the fast model's place on the GPU, never sits next to it: both would need 12 GB.
+    HOLD = 45                                       # seconds she keeps it, in case he wants a change
+
+    def _borrow(self, slot: models.Slot, fast: models.Slot):
+        from . import ollama
+        with self._swap_lock:
+            if self._swap_timer:
+                self._swap_timer.cancel()
+            if self._borrowed != slot.model:
+                ollama.unload(fast.model)
+                self._borrowed = slot.model
+
+    def _give_back(self, reload: bool):
+        """Unload the coding model. reload: also bring the fast one back now, so his next message is quick."""
+        from . import ollama
+        with self._swap_lock:
+            if self._swap_timer:
+                self._swap_timer.cancel()
+                self._swap_timer = None
+            if not self._borrowed:
+                return
+            ollama.unload(self._borrowed)
+            self._borrowed = None
+            if reload:
+                self.warm_up(voice=True)
+
+    def _give_back_later(self):
+        with self._swap_lock:
+            self._swap_timer = threading.Timer(self.HOLD, self._give_back, kwargs={"reload": True})
+            self._swap_timer.daemon = True
+            self._swap_timer.start()
+
+    def _wants_code(self, text: str) -> bool:
+        t = skills.normalise(text)
+        if self._code and time.time() - self._code[2] < 900 and len(t) < 200 and CODE_CHANGE.search(t):
+            return not re.match(r"(?:what|who|when|open|set|remind)\b", t)
+        return bool(CODING.search(t)) and not NOT_CODING.search(t)
+
+    def _write_code(self, user_text: str, voice: bool, check):
+        """Write it, run it, fix it. Yields what to say; the code itself is shown, never read aloud."""
+        from tools import window
+        from . import coder, gpu
+        fast, slot = models.slot("fast"), models.slot("code")
+        if slot.local and (gpu.released or window.full_screen()):
+            slot = fast                             # he's in a game: don't load a bigger model over it
+        yield "Give me a moment.\n"
+        if slot.local and fast.local and not slot.same_model(fast):
+            self._borrow(slot, fast)
+
+        def ask_with(s):
+            def ask(messages):
+                p = s.params()
+                p["max_tokens"] = max(p["max_tokens"], 2500)
+                with s.client.messages.stream(**p, system="You are a careful expert programmer.", messages=messages) as stream:
+                    self._stream = stream
+                    check()
+                    return "".join(stream.text_stream)
+            return ask
+        past = []
+        if self._code and time.time() - self._code[2] < 900 and not CODING.search(skills.normalise(user_text)):
+            past = [{"role": "user", "content": self._code[0]}, {"role": "assistant", "content": f"```python\n{self._code[1]}\n```"}]
+        try:
+            try:
+                code, status, detail = coder.write(user_text, ask_with(slot), past, check)
+            except Exception as e:
+                check()
+                if not isinstance(e, anthropic.APIError) or slot.same_model(fast):
+                    raise
+                config.log(f"[models] {slot.model} failed for code ({type(e).__name__}); using {fast.model}")
+                code, status, detail = coder.write(user_text, ask_with(fast), past, check)
+        finally:
+            if self._borrowed:
+                self._give_back_later()
+        check()
+        clean = coder.without_checks(code)
+        tested = len(re.findall(r"(?m)^\s*assert\b", code)) - len(re.findall(r"(?m)^\s*assert\b", clean))
+        # say exactly what was and wasn't checked: passing her own checks doesn't prove it's right
+        said = {"ok": "It runs" + (f" and passes the {tested} small check{'s' if tested != 1 else ''} I wrote for it. Try it on your own case too."
+                                   if tested > 0 else ", but I haven't checked its answers."),
+                "not run": f"I haven't run this, because {detail}.",
+                "error": ("Careful with this one: it runs, but one of my own checks failed, so either the code or my check is wrong. "
+                          if "AssertionError" in detail else "This still has a problem I couldn't fix. ")
+                         + (detail.splitlines()[-1].replace("AssertionError: ", "") if detail else "")}[status]
+        config.log(f"[code] {slot.model}: {status} {detail[:120]!r}")
+        self._code = (user_text, clean, time.time())
+        self.history += [{"role": "user", "content": stamp(user_text, show_window=False)},
+                         {"role": "assistant", "content": f"```python\n{clean}\n```\n{said}"}]
+        self._trim_history()
+        block = f"```python\n{clean}\n```\n"
+        if voice and self.show_code:
+            self.show_code(block)
+            yield f"It's in the chat window. {said}"
+        else:
+            yield block + said
+        daily.log_turn(user_text, f"[wrote code] {said}")
 
     def close_stream(self):
         """Unblock a request that's waiting on the model (called from another thread by Stop)."""
@@ -376,6 +487,13 @@ class Brain:
             yield "I can't type on your PC from your phone."
             return
         self._tidy_last_turn()
+        if not typing and not remote and not screen.SCREEN_INTENT.search(user_text) and self._wants_code(user_text):
+            for piece in self._write_code(user_text, voice and not typed, check):
+                said.append(piece)
+                yield piece
+            return
+        if self._borrowed:                          # back to normal chat: swap now, not in 45 seconds
+            self._give_back(reload=False)
         slot = self.pick_slot(user_text, force_deep)
         content = (stamp(user_text, show_window=False) if SMALL_TALK.fullmatch(user_text.strip().replace("’", "'"))
                    # (nor for questions about his life, where the open window only leads her astray)
