@@ -135,6 +135,41 @@ class RealVolumeRequests(SkillBase):
         self.assertIsNotNone(skills.handle("kill the music"))
 
 
+class Opening(SkillBase):
+    def setUp(self):
+        super().setUp()
+        from tools import apps
+        self.opened = []
+        for p in (mock.patch("tools.basic.open_website", lambda u: self.opened.append(u) or f"Opened {u}"),
+                  mock.patch("tools.apps.open_app", lambda n: self.opened.append(n) or f"Opened {n}."),
+                  mock.patch.dict(apps._apps, {a: ("file", a) for a in ("Fortnite", "Discord", "Google Chrome", "Rocket League", "Notepad")}, clear=True)):
+            p.start()
+            self.addCleanup(p.stop)
+        apps._ready.set()
+
+    def test_opens_what_he_means(self):
+        for t, want in {"can you open YouTube": ["https://www.youtube.com"], "open Moodle, UCL Moodle": ["https://moodle.ucl.ac.uk"],
+                        "iris open github on chrome": ["https://github.com"], "Uh, can you open up Fortnite?": ["Fortnite"],
+                        "open rl": ["Rocket League"], "open spotify and discord": ["https://open.spotify.com", "Discord"],
+                        "open arxiv.org": ["https://arxiv.org"]}.items():
+            self.opened.clear()
+            self.assertTrue((skills.handle(t) or "").startswith("Opening"), t)
+            self.assertEqual(self.opened, want, t)
+
+    def test_leaves_the_rest_to_the_brain(self):
+        for t in ("open my mechanics problem sheet", "open the file about pulsars", "start explaining entropy", "open it",
+                  "open discord and then message tom", "load of rubbish"):
+            self.assertIsNone(skills.handle(t), t)
+        self.assertEqual(self.opened, [])
+
+    def test_google(self):
+        for t in ("Search it up on Google, honey bun recipes", "google honey bun recipes", "search for honey bun recipes on google"):
+            self.opened.clear()
+            skills.handle(t)
+            self.assertEqual(self.opened, ["https://www.google.com/search?q=honey+bun+recipes"], t)
+        self.assertIsNone(skills.handle("search it up on google"))
+
+
 class Undo(SkillBase):
     def test_takes_back_the_last_thing(self):
         self.audio.ok, self.audio.lvl = True, 40
@@ -171,7 +206,8 @@ class TypedTimers(SkillBase):
     def test_texting_style(self):
         for t, secs in {"Hi, can u put a 30s timer": 30, "set 5 min timer pls": 300, "gimme a 10m timer": 600,
                         "can u put a timer on for 2 mins": 120, "i need a 45 second timer": 45, "timer 90s": 90,
-                        "can i have a timer for an hour": 3600, "set a timer for 1h 30m plz": 5400}.items():
+                        "can i have a timer for an hour": 3600, "let me know when half a minute has passed": 30,
+                        "buzz me in 5 minutes": 300, "my pasta needs ten minutes, time it": 600, "set a timer for 1h 30m plz": 5400}.items():
             self.assertTrue((skills.handle(t) or "").startswith("Timer set for "), t)
             self.assertEqual(skills.timers.running()[0][1]["seconds"], secs, t)
             skills.handle("cancel the timer")

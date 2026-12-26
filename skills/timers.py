@@ -233,9 +233,12 @@ _T = r"(?:timer|countdown)"
 
 @skill(rf"(?:(?:set|start|put|do|run|give|get|make|create|add|begin)(?: up| on)?(?: me)?|i need|i want)(?: a| an| another)?(?: new)? {_T}(?: on)? (?:for|of|on) (?P<d>{DURATION})|"
        rf"(?:(?:set|start|put|do|run|give|get|make|create|add|begin)(?: up| on)?(?: me)?|i need|i want)(?: a| an| another)? (?P<d2>{DURATION}) {_T}|"
+       rf"(?:let me know|tell me|buzz me|ping me|alert me|nudge me|shout|give me a shout|wake me(?: up)?)(?: when| in| after)+ (?P<d5>{DURATION})"
+       r"(?: (?:has|have) (?:passed|gone)| (?:is|are) up| from now| later)?|"
+       rf".{{3,40}} (?:needs|takes|has) (?P<d6>{DURATION}),? (?:so )?time it|"
        rf"(?P<d3>{DURATION}) {_T}|(?:an? )?{_T} (?:for )?(?P<d4>{DURATION})")
 def set_timer(m, remote):
-    text = next(g for g in (m.group("d"), m.group("d2"), m.group("d3"), m.group("d4")) if g)
+    text = next(g for g in (m.group(k) for k in ("d", "d2", "d3", "d4", "d5", "d6")) if g)
     seconds = parse_duration(text)
     if not seconds:
         return None                                       # odd phrasing: let the brain deal with it

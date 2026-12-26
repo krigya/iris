@@ -17,9 +17,9 @@ _SKILLS: list[tuple[str, re.Pattern, callable]] = []
 last = {"name": None, "time": 0.0}          # the most recent skill, for "a bit more" style follow-ups
 
 # Polite wrappers that don't change the meaning ("Hey, could you please tell me what time it is?")
-_LEAD = re.compile(r"^(?:(?:hey|hi|ok|okay|so|um+|uh+|right|and|also|please|"
+_LEAD = re.compile(r"^(?:(?:hey|hi|ok|okay|iris|so|um+|uh+|right|and|also|please|"
                    r"can you|could you|can we|could we|let's|just|would you|will you|can i get|can i have|could i have|i need you to|i want you to|tell me|quickly)\b[\s,]*)+", re.IGNORECASE)
-_TAIL = re.compile(r"[\s,]*\b(?:please|for me|thanks|thank you|mate|now|right now|real quick|quickly)$",
+_TAIL = re.compile(r"[\s,]*\b(?:please|for me|iris|thanks|thank you|mate|now|right now|real quick|quickly)$",
                    re.IGNORECASE)
 
 
@@ -81,4 +81,4 @@ def handle(text: str, remote: bool = False) -> str | None:
     return None
 
 
-from . import model, clock, timers, reminders, media, keys, usage, weather, briefing, remember, undo  # noqa: E402,F401  (registration order = priority)
+from . import model, clock, timers, reminders, media, keys, usage, weather, briefing, remember, undo, opening  # noqa: E402,F401  (registration order = priority)

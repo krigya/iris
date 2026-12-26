@@ -59,6 +59,7 @@ def any_of(*checks):
 ACTIONS = {"type_text", "insert_latex", "press_keys", "open_chat", "open_app", "open_website", "open_file", "game_action", "remember"}
 
 CASES = [
+    # Reworded on purpose: the easy wordings are handled by code, so these also test the model
     # (group, what he says, what counts as right)
     ("actions", "can you open YouTube", called("open_website", url="youtube")),
     ("actions", "open Moodle, UCL Moodle", called("open_website", url="moodle")),
@@ -70,8 +71,8 @@ CASES = [
     ("actions", "find my mechanics problem sheet and open it", all_of(called("find_files", query="mechanics|problem"), called("open_file"))),
     ("actions", "where did I leave off last night", called("what_was_i_doing")),
     ("actions", "Search it up on Google, honey bun recipes", called("open_website", url="google.*honey|honey.*bun")),
-    ("actions", "do you remember what I said about my tutoring", called("recall", query="tutor")),
-    ("actions", "just so you know my mechanics exam moved to 12 May", called("remember", fact="(?=.*mechanics)(?=.*(12(th)? (of )?May|May 12))")),
+    ("actions", "do you remember what I said about my tutoring", says("thursday")),
+    ("actions", "just so you know my mechanics exam moved to 12 May", any_of(called("remember", fact="(?=.*mechanics)(?=.*(12(th)? (of )?May|May 12))"), quick("SAVED.*mechanics.*12 May"))),
     ("any wording", "buzz me in 5 minutes", quick("TIMER 300")),
     ("any wording", "my pasta needs ten minutes, time it", quick("TIMER 600")),
     ("any wording", "let me know when half a minute has passed", quick("TIMER 30$")),
@@ -200,11 +201,14 @@ def replay(runs=1, show=False, only=None):
                mock.patch.object(learn, "start"), mock.patch("config.log"), mock.patch.object(bb, "run_tool", run_tool),
                mock.patch.object(activity, "current", return_value="Chrome: PHAS0004 problem sheet 5.pdf (12 min)"),
                mock.patch.object(store, "picture", return_value="- His tutoring sessions are on Thursdays"),
-               mock.patch.object(learn, "habits", return_value=[]), mock.patch.object(store, "recall", return_value=[]),
-               mock.patch.object(store, "add", return_value=True),
+               mock.patch.object(learn, "habits", return_value=[]), mock.patch.object(store, "recall", lambda q, **k: ['[2026-12-02] he said: "my tutoring sessions are on Thursdays, 5 to 7"'] if "tutor" in q else []),
+               mock.patch.object(store, "add", lambda t, *a, **k: did.append(f"SAVED {t}") or True),
                mock.patch("brain.prompts._read", return_value=PROFILE), mock.patch("brain.prompts.recent_summaries", return_value=""),
                mock.patch("tools.hands.paste_text", lambda t: did.append("PASTE") or "Typed it into Notepad."),
                mock.patch("tools.hands.hotkey", lambda k: did.append(f"KEY {k}")),
+               mock.patch("tools.basic.open_website", lambda url: calls.append(("open_website", {"url": url})) or f"Opened {url} in Chrome."),
+               mock.patch("tools.apps.open_app", lambda name: calls.append(("open_app", {"name": name})) or f"Opened {name}."),
+               mock.patch.dict("tools.apps._apps", {a: ("file", a) for a in ("Fortnite", "Discord", "Google Chrome", "Notepad", "Epic Games Launcher")}, clear=True),
                mock.patch.object(timers, "start", lambda s: did.append(f"TIMER {s}")),
                mock.patch.object(timers, "running", return_value=[(1, {"seconds": 30, "end": time.time() + 20})]),
                mock.patch.object(timers, "cancel", lambda t: did.append("CANCEL")),

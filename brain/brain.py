@@ -88,6 +88,26 @@ HOW_TO = re.compile(r"\b(?:how (?:do|can|should|would|to) (?:i|you)|should i|can
                     r"(?:what|which) (?:app|window)|leave off)\b", re.IGNORECASE)
 
 
+_DAY = re.compile(r"\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.IGNORECASE)
+
+
+def look_up(text: str) -> tuple[str, dict] | None:
+    """The tool a question about his day clearly needs. Code runs it first, because a small model often guesses instead."""
+    t = skills.normalise(text)
+    if not re.match(r"(?:what|when|where|which|how|am i|do i|have i|is there|are there|any|show|check|list)\b", t):
+        return None
+    if re.search(r"\b(?:le(?:ave|ft) off|(?:was|were) i (?:doing|working)|did i (?:do|work on))\b", t):
+        if "last night" in t:
+            return "what_was_i_doing", {"day": "yesterday", "from_hour": 18}
+        return "what_was_i_doing", {"day": "yesterday" if "yesterday" in t else "today"} if "yesterday" in t or "today" in t else {"last_hours": 24}
+    if re.search(r"\b(?:due|deadlines?|hand(?:ed)? in)\b", t):
+        return "upcoming_deadlines", {}
+    if re.search(r"\b(?:timetable|schedule|lectures?|seminars?|labs?|class(?:es)?|am i free|(?:do i have|have i got|is|'s) (?:on|planned)\b)", t):
+        day = _DAY.search(t)
+        return "get_schedule", {"day": day[1].lower()} if day else {"day": "today", "days": 14 if "next" in t else 1}
+    return None
+
+
 def wants_typing(text: str) -> bool:
     t = skills.normalise(text)                      # without "Hey, can you please ..."
     return bool(TYPE_INTENT.search(t)) and not NOT_TYPING.search(t)
@@ -171,6 +191,12 @@ class Brain:
             return len(c)
         return sum(8000 if (b.get("type") if isinstance(b, dict) else b.type) == "image" else len(str(b)) for b in c)
 
+    def _facts(self, text: str) -> str:
+        """Real information for this message, fetched by code before she answers."""
+        if need := look_up(text):
+            return f"\n(Looked up just now, so answer from this: {run_tool(*need)[:1800]})"
+        return self._reminders(text)
+
     @staticmethod
     def _reminders(text: str) -> str:
         """Older memories that this message is about. Looked up by code, so she needn't think of searching."""
@@ -181,8 +207,8 @@ class Brain:
         if found:
             return "\n(From your memory: " + "; ".join(found) + ")"
         if personal:
-            return ("\n(You searched your saved memories and old chats: nothing about this. If a tool can look it up, use it. "
-                    "If it isn't in your instructions either, say you don't know. NEVER make up something about him.)")
+            return ("\n(Your saved memories have nothing extra on this. Answer from this conversation or from what you know about "
+                    "him above if it's there. Otherwise say you don't know. NEVER make up something about him.)")
         return ""
 
     def _drop_old_screenshots(self):
@@ -348,7 +374,7 @@ class Brain:
         self._tidy_last_turn()
         slot = self.pick_slot(user_text, force_deep)
         content = (stamp(user_text, show_window=False) if SMALL_TALK.fullmatch(user_text.strip().replace("’", "'"))
-                   else stamp(user_text) + self._reminders(user_text)) + (TYPED_NOTE if typed else "")
+                   else stamp(user_text) + self._facts(user_text)) + (TYPED_NOTE if typed else "")
         if screen.SCREEN_INTENT.search(user_text):          # he's asking about his screen: look first
             yield "Let me take a look.\n"
             print("\n[tool] screenshot (automatic)")

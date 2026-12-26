@@ -495,7 +495,7 @@ def now_playing(m, remote):
 
 # ---------------------------------------------------------------- lock
 
-@skill(r"lock (?:my|the|this) (?:pc|computer|laptop|screen|desktop)|lock (?:it|the screen)|lock screen")
+@skill(r"(?:.{3,40}, )?(?:lock|secure) (?:my|the|this) (?:pc|computer|laptop|screen|desktop)|lock (?:it|the screen)|lock screen")
 def lock(m, remote):
     # Allowed from the phone: locking only takes access away, and "I left my PC open" is the reason to ask.
     _lock()

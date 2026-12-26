@@ -279,9 +279,9 @@ class NeverGuessAboutHim(Base):
         with mock.patch.object(bb.store, "recall", return_value=[]), mock.patch.object(bb.store, "picture", return_value=""):
             for t in ("what did I get on my chemistry exam", "what's my girlfriend's name", "do you remember my locker code",
                       "hey iris, when is my dentist appointment"):
-                self.assertIn("nothing about this", self.last(t), t)
+                self.assertIn("nothing extra on this", self.last(t), t)
             for t in ("what's the capital of Peru", "how do I integrate x squared", "tell me a joke", "which app am I in"):
-                self.assertNotIn("nothing about this", self.last(t), t)
+                self.assertNotIn("nothing extra on this", self.last(t), t)
 
     def test_given_what_is_known(self):
         with mock.patch.object(bb.store, "recall", return_value=["[2026-12-02] he said: \"tutoring is on Thursdays\""]), \
@@ -298,6 +298,18 @@ class LongChats(Base):
             self.assertLessEqual(size, self.brain.room, i)
         self.assertEqual(self.brain.history[0]["role"], "user")
         self.assertIn("topic 39", json.dumps(self.brain.history, default=str))
+
+
+class LooksUpFirst(unittest.TestCase):
+    def test_right_tool(self):
+        for t, want in {"when's my next problem sheet due": ("upcoming_deadlines", {}),
+                        "what do I have on Monday": ("get_schedule", {"day": "monday"}),
+                        "when is my next lecture": ("get_schedule", {"day": "today", "days": 14}),
+                        "where did I leave off last night": ("what_was_i_doing", {"day": "yesterday", "from_hour": 18}),
+                        "what was i working on": ("what_was_i_doing", {"last_hours": 24})}.items():
+            self.assertEqual(bb.look_up(t), want, t)
+        for t in ("explain the first law", "what's the capital of Peru", "open the lab report", "tell me a joke"):
+            self.assertIsNone(bb.look_up(t), t)
 
 
 class SmallTalk(Base):
