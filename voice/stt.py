@@ -11,6 +11,9 @@ WHISPER_MODEL = os.getenv("IRIS_WHISPER_MODEL", "small.en")
 # "cpu" keeps the GPU free for the brain (sharing it cost ~2 s per reply). "cuda" = GPU.
 WHISPER_DEVICE = os.getenv("IRIS_WHISPER_DEVICE", "cpu")
 
+# int8_float16: same words, same speed, 1.1 GB of GPU memory instead of 2.35 (measured 26 Dec 2026)
+WHISPER_PRECISION = os.getenv("IRIS_WHISPER_PRECISION", "int8_float16")
+
 
 def _add_cuda_dlls():
     """On Windows, point Python at the CUDA DLLs installed via pip (nvidia-* packages)."""
@@ -31,7 +34,7 @@ def load_whisper():
         return model
     _add_cuda_dlls()
     try:
-        model = WhisperModel(WHISPER_MODEL, device="cuda", compute_type="float16")
+        model = WhisperModel(WHISPER_MODEL, device="cuda", compute_type=WHISPER_PRECISION)
         list(model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))[0])  # warm-up test
         print(f"[stt] whisper '{WHISPER_MODEL}' on GPU")
     except Exception as e:

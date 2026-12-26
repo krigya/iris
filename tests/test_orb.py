@@ -112,7 +112,9 @@ class App(unittest.TestCase):
             self.addCleanup(p.stop)
         confirm._pending = None
         self.ui = iris_app.OverlayUI()
-        self.o = iris_app.Overlay(self.ui, self.tray.append, mock.Mock())
+        session = mock.Mock(current=None)
+        session.ready.is_set.return_value = False
+        self.o = iris_app.Overlay(self.ui, self.tray.append, session)
         self.addCleanup(self.o.root.destroy)
         self.o.root.after_cancel(self.o.job)
         self.shown = []

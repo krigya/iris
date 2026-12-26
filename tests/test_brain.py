@@ -2,6 +2,7 @@
     python -m unittest tests.test_brain -v"""
 import json
 import os
+import threading
 import unittest
 from unittest import mock
 
@@ -242,6 +243,50 @@ class Honesty(Base):
         self.assertTrue(self.brain.chat("make things calmer").endswith("I can't do that yet."))
         self.assertNotIn("50%", json.dumps([m["content"] for m in self.brain.history], default=str))
         self.assertEqual([m["role"] for m in self.brain.history], ["user", "assistant"])
+
+
+class FreeGpuInGames(unittest.TestCase):
+    def test_frees_and_comes_back(self):
+        from brain import gpu
+        clock, did = [1000.0], []
+        k = gpu.Keeper(free=lambda: did.append("free"), load=lambda: did.append("load"), now=lambda: clock[0])
+        self.addCleanup(setattr, gpu, "released", False)
+
+        def go(seconds, full, busy=False):
+            for _ in range(int(seconds)):
+                clock[0] += 1
+                k.tick(full, busy)
+            for t in [t for t in threading.enumerate() if t.name == "iris-gpu"]:
+                t.join(2)
+            return list(did)
+        with mock.patch("config.log"):
+            self.assertEqual(go(100, False), [])
+            self.assertEqual(go(10, True), [])                         # just a glance
+            self.assertEqual(go(30, True), ["free"])
+            self.assertEqual(go(300, True), ["free"])                  # once, not over and over
+            self.assertEqual(go(3, True, busy=True), ["free"])         # he asks something mid-game
+            self.assertEqual(go(30, True), ["free"])                   # she stays ready for a follow-up
+            self.assertEqual(go(60, True), ["free", "free"])
+            self.assertEqual(go(2, False), ["free", "free", "load"])
+
+
+class NeverGuessAboutHim(Base):
+    def last(self, text):
+        self.brain.chat(text)
+        return json.dumps(self.sent()["messages"][-1])
+
+    def test_told_when_nothing_is_known(self):
+        with mock.patch.object(bb.store, "recall", return_value=[]), mock.patch.object(bb.store, "picture", return_value=""):
+            for t in ("what did I get on my chemistry exam", "what's my girlfriend's name", "do you remember my locker code",
+                      "hey iris, when is my dentist appointment"):
+                self.assertIn("nothing about this", self.last(t), t)
+            for t in ("what's the capital of Peru", "how do I integrate x squared", "tell me a joke", "which app am I in"):
+                self.assertNotIn("nothing about this", self.last(t), t)
+
+    def test_given_what_is_known(self):
+        with mock.patch.object(bb.store, "recall", return_value=["[2026-12-02] he said: \"tutoring is on Thursdays\""]), \
+             mock.patch.object(bb.store, "picture", return_value=""):
+            self.assertIn("Thursdays", self.last("what did I say about my tutoring"))
 
 
 class SmallTalk(Base):

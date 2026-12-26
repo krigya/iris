@@ -147,6 +147,7 @@ def start():
                 config.log(f"[memory] couldn't learn from the chat: {type(e).__name__}: {e}")
             _new.wait()
             _new.clear()
-            while time.time() - _last_turn < QUIET:       # never compete with a conversation for the GPU
+            from brain import gpu
+            while time.time() - _last_turn < QUIET or gpu.released:      # never compete with a conversation or a game
                 time.sleep(5)
     threading.Thread(target=run, daemon=True, name="iris-learn").start()

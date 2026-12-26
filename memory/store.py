@@ -66,6 +66,10 @@ def _write(items: list[dict]):
     tmp.replace(FILE)
 
 
+def _stripped(t: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", t.lower()))
+
+
 def similar(a: str, b: str) -> float:
     x, y = words(a), words(b)
     return len(x & y) / min(len(x), len(y)) if x and y else 0.0

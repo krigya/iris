@@ -79,6 +79,15 @@ SMALL_TALK = re.compile(
     r"goodbye|see you(?: later)?|sorry|lol|haha)[\s,.!?]*)+", re.IGNORECASE)
 
 
+# A question about his own life or past. She must look, not guess.
+ABOUT_HIM = re.compile(
+    r"^(?:(?:hey|hi|ok|okay|so|and|iris|wait|well|btw)[\s,]+)*(?:(?:what|when|where|who|which|how)\b.*\b(?:my|i|me)\b|"
+    r"(?:do|did|have|can) (?:you|u|i)\b.*\b(?:remember|say|said|tell|told|mention(?:ed)?|know (?:my|about my|who my))\b|"
+    r"do i have (?:a|any)\b)", re.IGNORECASE)
+HOW_TO = re.compile(r"\b(?:how (?:do|can|should|would|to) (?:i|you)|should i|can i|if i|what if|on my screen|"
+                    r"(?:what|which) (?:app|window)|leave off)\b", re.IGNORECASE)
+
+
 def wants_typing(text: str) -> bool:
     t = skills.normalise(text)                      # without "Hey, can you please ..."
     return bool(TYPE_INTENT.search(t)) and not NOT_TYPING.search(t)
@@ -165,8 +174,15 @@ class Brain:
     def _reminders(text: str) -> str:
         """Older memories that this message is about. Looked up by code, so she needn't think of searching."""
         shown = store.picture()
-        found = [r for r in store.recall(text, limit=3, chats=False) if r.split("] ", 1)[1] not in shown]
-        return "\n(You remember: " + "; ".join(found) + ")" if found else ""
+        personal = bool(ABOUT_HIM.search(text)) and not HOW_TO.search(text)
+        found = [r for r in store.recall(text, limit=4, chats=personal)
+                 if r.split("] ", 1)[1] not in shown and store._stripped(text) not in store._stripped(r)]
+        if found:
+            return "\n(From your memory: " + "; ".join(found) + ")"
+        if personal:
+            return ("\n(You searched your saved memories and old chats: nothing about this. If a tool can look it up, use it. "
+                    "If it isn't in your instructions either, say you don't know. NEVER make up something about him.)")
+        return ""
 
     def _drop_old_screenshots(self):
         """Keep only the newest screenshot in memory - each one is thousands of tokens."""

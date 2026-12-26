@@ -99,6 +99,9 @@ class Overlay:
         self.model, self.animations_on = OrbModel(animations_on()), animations_on
         self.layer = None
         self.chat = ChatWindow(root, session)
+        from brain.gpu import Keeper
+        self.session = session
+        self.gpu = Keeper(load=lambda: session.brain.warm_up(voice=True))
 
         self.scale = root.winfo_fpixels("1i") / 96
         self.you_lbl = tk.Label(root, text="", fg="#aab0bb", bg=KEY, font=("Segoe UI", 11, "italic"), justify="center")
@@ -251,6 +254,8 @@ class Overlay:
         from chat_window import on_a_monitor
         self.hidden = window.full_screen()
         self.chat.stay_on_top(not self.hidden)
+        if self.session.ready.is_set():
+            self.gpu.tick(self.hidden, busy=self.session.current is not None)
         self.model.motion = self.animations_on()
         show = not (self.hidden and config.ORB_IN_GAMES != "still")
         if show != self.orb_shown:
