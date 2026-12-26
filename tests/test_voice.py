@@ -8,7 +8,7 @@ import numpy as np
 
 import skills
 from tests.test_skills import Base as SkillBase
-from voice import intent, loop
+from voice import intent, loop, mic
 
 
 class Commands(unittest.TestCase):
@@ -39,6 +39,47 @@ class Commands(unittest.TestCase):
         self.assertTrue(intent.is_echo("Turn the volume down.", said, gap=0.1))
         self.assertFalse(intent.is_echo("Turn the volume down.", said, gap=1.0))      # him, taking the suggestion
         self.assertFalse(intent.is_echo("Down.", said, gap=0.1))
+
+
+class Microphone(unittest.TestCase):
+    """26 Dec 2026: Windows' default mic was a phone webcam app sending silence, and she never said so."""
+
+    def pick(self, default, *names, want=""):
+        devices = [{"name": n, "max_input_channels": 1, "hostapi": 0} for n in names]
+        devices.append({"name": "Headset Microphone (other API)", "max_input_channels": 1, "hostapi": 2})
+
+        def query(kind=None):
+            return devices[names.index(default)] if kind else devices
+        with mock.patch.object(mic.sd, "query_devices", query), mock.patch.object(mic, "MIC", want):
+            return mic.pick_mic()
+
+    def test_picks_a_real_mic(self):
+        mapper, iriun = "Microsoft Sound Mapper - Input", "Microphone (Iriun Webcam)"
+        headset, usb = "Headset Microphone (SteelSeries", "Microphone (USB)"
+        self.assertEqual(self.pick(iriun, mapper, iriun, headset), (2, headset))
+        self.assertEqual(self.pick(usb, mapper, headset, usb), (None, usb))             # his default is respected
+        self.assertEqual(self.pick(iriun, mapper, iriun), (None, iriun))                # nothing better
+        self.assertEqual(self.pick(usb, headset, usb, want="steelseries"), (0, headset))
+        self.assertEqual(self.pick(headset, headset, iriun, want="iriun"), (1, iriun))  # he asked for it
+        self.assertEqual(self.pick(usb, headset, usb, want="unplugged"), (None, usb))
+
+    def test_says_when_the_mic_is_dead(self):
+        with mock.patch.multiple(mic, on_dead=None, on_alive=None, _name="Headset", _dead_blocks=0):
+            v = loop.VoiceLoop(mock.Mock())
+            limit = int(mic.DEAD_SECONDS / mic.BLOCK)
+            for _ in range(limit - 1):
+                mic._check_alive(0.0)
+            mic._check_alive(0.0005)                       # a quiet room isn't a dead mic
+            v.ui.problem.assert_not_called()
+            for _ in range(2):                             # dies, comes back, twice: one message
+                for _ in range(limit * 2):
+                    mic._check_alive(0.000015)
+                v.ui.problem.assert_called_with("Your mic is silent.")
+                mic._check_alive(0.0005)
+                v.ui.problem.assert_called_with(None)
+            self.assertEqual(v.ui.problem.call_count, 4)
+            v.ui.notice.assert_called_once()
+            self.assertIn("Headset", v.ui.notice.call_args.args[0])
 
 
 class Loop(unittest.TestCase):

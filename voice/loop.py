@@ -26,7 +26,7 @@ from brain import Brain, ollama
 from session import Session
 from speed import full_speed
 from tools import confirm, window
-from . import intent
+from . import intent, mic
 from .mic import SAMPLE_RATE, SILENCE_END, MicLost, calibrate, find_mic, record_utterance
 from .stt import load_whisper, transcribe
 from .tts import Speaker
@@ -48,6 +48,8 @@ class VoiceLoop:
         self.asleep = False
         self.running = True
         self.mic = True
+        self.told_dead = False
+        mic.on_dead, mic.on_alive = self._mic_dead, self._mic_alive
         self.session = Session(ui, on_quit=self.quit, on_sleep=lambda on: self.set_asleep(on, announce=False),
                                rest=self.rest)
 
@@ -118,7 +120,7 @@ class VoiceLoop:
         s.brain.warm_up(voice=True)
         self.ui.log("Calibrating mic - stay quiet for a second...")
         try:
-            calibrate()
+            self.ui.log(f"[mic] using {calibrate()}")
         except MicLost as e:
             self.mic = False
             self.ui.log(f"[mic] none found: {e}")
@@ -141,6 +143,18 @@ class VoiceLoop:
             self.ui.notice("I couldn't start Ollama, so I can't answer much yet. Try opening it from the Start menu.")
 
     # ---------- microphone comes and goes ----------
+    def _mic_dead(self, name):
+        """The mic is there but sends nothing at all. Without this she just seems to ignore him."""
+        self.ui.log(f"[mic] no sound at all from {name}")
+        self.ui.problem("Your mic is silent.")
+        if not self.told_dead:                    # once is enough; after that the orb shows it
+            self.told_dead = True
+            self.ui.notice(f"I'm getting no sound at all from your mic, {name}. Is it switched on and not muted?")
+
+    def _mic_alive(self):
+        self.ui.log("[mic] sound is back")
+        self.ui.problem(None)
+
     def _wait_for_mic(self):
         """No mic: typing still works. Come back here until one turns up."""
         while self.running:

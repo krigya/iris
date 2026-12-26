@@ -1,5 +1,6 @@
 """Microphone: calibration, recording utterances, and detecting interruptions."""
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -20,6 +21,18 @@ BARGE_IN = os.getenv("IRIS_BARGE_IN", "1") != "0"                   # IRIS_BARGE
 BARGE_IN_BLOCKS = int(os.getenv("IRIS_BARGE_IN_BLOCKS", "5"))        # 0.5 s - typing/coughs don't count
 BARGE_IN_FACTOR = float(os.getenv("IRIS_BARGE_IN_FACTOR", "2.0"))
 
+# Which mic: part of its name, e.g. IRIS_MIC=steelseries. Empty = the Windows default, unless that's one of these:
+# phone-as-webcam apps leave a "microphone" behind that is silent whenever the phone isn't connected.
+MIC = os.getenv("IRIS_MIC", "").strip().lower()
+NOT_A_MIC = re.compile(r"iriun|droidcam|ivcam|epoccam|\bcamo\b|stereo mix|sound mapper", re.IGNORECASE)
+# A working mic always has a little noise; this is below what one step of 16-bit sound makes.
+DEAD = 2e-5
+DEAD_SECONDS = 20
+
+on_dead = lambda name: None                  # called once when the mic has sent nothing at all for that long
+on_alive = lambda: None                      # called when sound comes back after that
+_name, _dead_blocks = "", 0
+
 _threshold = MIN_THRESHOLD
 AUDIO_LOCK = threading.RLock()               # held while she plays a sentence
 
@@ -28,10 +41,28 @@ class MicLost(Exception):
     """No working microphone (none plugged in, or it was just unplugged)."""
 
 
+def pick_mic() -> tuple[int | None, str]:
+    """(device number, name) of the mic to use; None = whatever Windows says."""
+    default = sd.query_devices(kind="input")
+    same_kind = [(i, d["name"]) for i, d in enumerate(sd.query_devices())
+                 if d["max_input_channels"] > 0 and d["hostapi"] == default["hostapi"]]
+    if MIC:
+        for i, name in same_kind:
+            if MIC in name.lower():
+                return i, name
+    if NOT_A_MIC.search(default["name"]):
+        for i, name in same_kind:
+            if not NOT_A_MIC.search(name):
+                return i, name
+    return None, default["name"]
+
+
 @contextmanager
 def _open_mic():
+    global _name
     try:
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as s:
+        device, _name = pick_mic()
+        with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=device) as s:
             yield s
     except (sd.PortAudioError, ValueError) as e:
         raise MicLost(str(e)) from e
@@ -46,7 +77,22 @@ def _read(s):
         time.sleep(0.005)
     block = s.read(FRAMES)[0]
     levels.heard(_rms(block), _threshold)            # for the orb
+    _check_alive(_rms(block))
     return block
+
+
+def _check_alive(rms: float):
+    """Notice a mic that's there but sends pure silence: a headset that's off, or muted."""
+    global _dead_blocks
+    limit = int(DEAD_SECONDS / BLOCK)
+    if rms > DEAD:
+        was, _dead_blocks = _dead_blocks, 0
+        if was >= limit:
+            on_alive()
+    else:
+        _dead_blocks += 1
+        if _dead_blocks == limit:
+            on_dead(_name)
 
 
 def find_mic() -> bool:
@@ -73,6 +119,7 @@ def calibrate(seconds: float = 1.0):
         levels = [_rms(_read(s)) for _ in range(int(seconds / BLOCK))]
     _threshold = max(np.median(levels) * 3, MIN_THRESHOLD)
     print(f"[mic] threshold {_threshold:.4f}")
+    return _name
 
 
 def is_loud(block) -> bool:

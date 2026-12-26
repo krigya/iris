@@ -60,6 +60,7 @@ Iris is Agastya's Jarvis-style voice assistant running on his Windows PC. Repo: 
 - After 6 s without an answer she says why. The first picture after the model loads took 25 s, so she reads a blank one in the background at startup.
 - The desktop, tray and Alt+Tab no longer count as "File Explorer".
 - Works with no mic, and carries on if the mic is unplugged (checks every 3 s for a new one).
+- Skips phone-webcam "mics" (Iriun and similar) when there is a real one; `IRIS_MIC` picks one by name. If a mic sends nothing at all for 20 s she says so. The mic in use is in `iris.log`.
 - Stop button, Confirm / Cancel, speaker toggle; size, position and toggle saved in `memory/ui.json`.
 - Starts Ollama with her (while the speech models load), and again if it's off when he asks something. Skipped if every model is hosted.
 - "Press enter" / "press ctrl+s" are handled in code (`skills/keys.py`); the 8B model claimed them without doing them. Failed claims are removed from her history so she stops copying them.
