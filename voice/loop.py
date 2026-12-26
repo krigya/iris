@@ -16,12 +16,14 @@ import os
 import re
 import threading
 import time
+from datetime import datetime
 
 import config
+import skills.briefing
 import skills.timers
 from brain import Brain, ollama
 from session import Session
-from tools import confirm
+from tools import confirm, window
 from . import intent
 from .mic import SAMPLE_RATE, SILENCE_END, MicLost, calibrate, find_mic, record_utterance
 from .stt import load_whisper, transcribe
@@ -76,6 +78,27 @@ class VoiceLoop:
             self._say("Going quiet. Wake me when you need me." if asleep else "I'm back.")
         self.ui.state(self.rest())
 
+    # ---------- good morning ----------
+    def _briefing_due(self, now, idle: float) -> bool:
+        """Once a day, when he first sits down in the morning. Never over a game or film, or while she's asleep."""
+        from chat_window import load_settings
+        return (config.BRIEFING and 5 <= now.hour < 12 and idle < 60 and not self.asleep and not self.session.current
+                and not window.full_screen() and load_settings().get("briefed") != f"{now:%Y-%m-%d}")
+
+    def _watch_for_morning(self):
+        from chat_window import save_settings
+        from memory.activity import _idle_seconds
+        while self.running:
+            try:
+                now = datetime.now()
+                if self._briefing_due(now, _idle_seconds()):
+                    save_settings(briefed=f"{now:%Y-%m-%d}")
+                    self._say(skills.briefing.build(now))
+                    self.ui.state(self.rest())
+            except Exception as e:
+                config.log(f"[briefing] {type(e).__name__}: {e}")
+            time.sleep(30)
+
     # ---------- startup ----------
     def setup(self):
         s = self.session
@@ -105,6 +128,7 @@ class VoiceLoop:
         skills.timers.restore()                   # timers from before a restart; says any she missed
         self.ui.state(self.rest())
         self.ui.log('Listening. Say "Iris, ..."')
+        threading.Thread(target=self._watch_for_morning, daemon=True, name="iris-morning").start()
 
     def _start_ollama(self):
         """She can't think without it. Skipped if every model is hosted."""

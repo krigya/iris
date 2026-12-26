@@ -81,6 +81,7 @@ _timers: dict[int, dict] = {}            # id -> {"seconds", "end", "thread"}
 _next_id = 1
 _loaded = False
 MAX_SECONDS = 24 * 3600
+MISSED_REMINDER = 7 * 24 * 3600          # a missed reminder still matters days later
 MISSED_GRACE = 6 * 3600                  # announce timers that ended while Iris was off, if this recent
 STORE = config.MEMORY_DIR / "timers.json"
 PHONE = os.getenv("IRIS_TIMER_TELEGRAM", "1") != "0"
@@ -106,7 +107,7 @@ notify_phone = notify.telegram           # replaced in tests
 def _save():
     """Write the pending timers to disk (call with _lock held). Atomic, so a crash can't leave half a file."""
     data = {"next_id": _next_id,
-            "timers": [{"id": tid, "seconds": t["seconds"], "end": t["end"]} for tid, t in _timers.items()]}
+            "timers": [{"id": tid, "seconds": t["seconds"], "end": t["end"], "label": t.get("label")} for tid, t in _timers.items()]}
     try:
         STORE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STORE.with_name(STORE.name + ".tmp")
@@ -139,14 +140,15 @@ def _ring(tid: int):
         if t:
             _save()
     if t:
-        _announce(f"Agastya, your {_label(t['seconds'])} timer is done.")
+        _announce(f"Agastya, reminder: {t['label']}." if t.get("label") else
+                  f"Agastya, your {_label(t['seconds'])} timer is done.")
 
 
-def _schedule(tid: int, seconds: int, end: float):
+def _schedule(tid: int, seconds: int, end: float, label: str | None = None):
     """Add a timer (call with _lock held). Returns the thread; the caller starts it after releasing the lock."""
     th = threading.Timer(max(0.0, end - time.time()), _ring, args=(tid,))
     th.daemon = True
-    _timers[tid] = {"seconds": seconds, "end": end, "thread": th}
+    _timers[tid] = {"seconds": seconds, "end": end, "thread": th, "label": label}
     return th
 
 
@@ -175,9 +177,9 @@ def restore() -> int:
             if tid in _timers:
                 continue
             if end > now:
-                threads.append(_schedule(tid, seconds, end))
-            elif now - end <= MISSED_GRACE:
-                missed.append((seconds, end))
+                threads.append(_schedule(tid, seconds, end, t.get("label")))
+            elif now - end <= (MISSED_REMINDER if t.get("label") else MISSED_GRACE):
+                missed.append((seconds, end, t.get("label")))
             else:
                 config.log(f"[timer] dropped a {_label(seconds)} timer that ended at {datetime.fromtimestamp(end)}")
         ids = [int(t.get("id", 0)) for t in data.get("timers", []) if str(t.get("id", "")).isdigit()]
@@ -187,18 +189,23 @@ def restore() -> int:
         th.start()
     if threads:
         config.log(f"[timer] restored {len(threads)} timer(s)")
-    for seconds, end in sorted(missed, key=lambda x: x[1]):
+    for seconds, end, label in sorted(missed, key=lambda x: x[1]):
+        when = datetime.fromtimestamp(end)
+        if label:
+            day = "" if when.date() == datetime.now().date() else f" on {when:%A}"
+            _announce(f"Agastya, while I was off you missed a reminder{day}: {label}.")
+            continue
         _announce(f"Agastya, your {_label(seconds)} timer finished while I was off, at "
                   f"{spoken_time(datetime.fromtimestamp(end))}.")
     return len(threads)
 
 
-def start(seconds: int) -> int:
+def start(seconds: int, label: str | None = None) -> int:
     global _next_id
     restore()
     with _lock:
         tid, _next_id = _next_id, _next_id + 1
-        th = _schedule(tid, seconds, time.time() + seconds)
+        th = _schedule(tid, seconds, time.time() + seconds, label)
         _save()
     th.start()
     return tid
@@ -235,7 +242,7 @@ def set_timer(m, remote):
     if seconds > MAX_SECONDS:
         return "Timers max out at 24 hours for now."
     start(seconds)
-    n = len(running())
+    n = sum(not t.get("label") for _, t in running())
     extra = f" That's {n} running." if n > 1 else ""
     return f"Timer set for {say_duration(seconds)}.{extra}"
 
@@ -245,7 +252,7 @@ def set_timer(m, remote):
        rf"(?:check|list)(?: the| my)? {_T}s?|how(?:'s| is) (?:the |my )?{_T}(?: doing| going)?|"
        rf"(?:do i have|have i got) (?:a|any) {_T}s?(?: running| set| on)?)")
 def timer_status(m, remote):
-    ts = running()
+    ts = [x for x in running() if not x[1].get("label")]          # reminders have their own list
     if not ts:
         return "You don't have any timers running."
     now = time.time()
@@ -259,7 +266,7 @@ def timer_status(m, remote):
 @skill(rf"(?:cancel|stop|clear|delete|remove|kill|turn off|end)(?: the| my| that| all(?: the| my)?| both(?: the| my)?)?"
        rf"(?: (?P<d>{DURATION}))? {_T}s?")
 def cancel_timer(m, remote):
-    ts = running()
+    ts = [x for x in running() if not x[1].get("label")]
     if not ts:
         return "There aren't any timers running."
     if m.group("d"):

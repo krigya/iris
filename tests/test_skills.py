@@ -88,7 +88,7 @@ class Routing(Base):
         for text in ["what time is my lecture", "what's the time difference with Tokyo", "stop", "continue",
                      "back", "play despacito on spotify", "explain the volume of a sphere", "turn left",
                      "what day is my exam", "how are you", "more", "again", "set a timer",
-                     "remind me in 10 minutes to call mum", "what are you", "time to go",
+                     "what are you", "time to go",
                      "next", "write an essay about time", "lock in", "what's on",
                      "turn it up to eleven out of ten", "play despacito"]:
             self.assertIsNone(skills.handle(text), text)

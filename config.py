@@ -18,6 +18,7 @@ MEMORY_DIR = ROOT / "memory"
 PROFILE_FILE = MEMORY_DIR / "profile.md"
 NOTES_FILE = MEMORY_DIR / "notes.md"
 
+BRIEFING = os.getenv("IRIS_BRIEFING", "1") != "0"               # weather, timetable and deadlines when he first sits down
 CHAT_HOTKEY = os.getenv("IRIS_CHAT_HOTKEY", "ctrl+alt+i")     # opens the chat window from anywhere; blank = off
 ORB_IN_GAMES = os.getenv("IRIS_ORB_IN_GAMES", "hide")            # over a full-screen app: "hide" or "still"
 UI_FILE = MEMORY_DIR / "ui.json"                               # window size, position and the speaker toggle

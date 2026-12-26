@@ -1,6 +1,7 @@
 """Calendar feeds: UCL timetable + Moodle (private .ics links in .env) + Google Calendar (if connected).
 Feeds are re-downloaded at most every 30 minutes."""
 import os
+import re
 import time
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -65,8 +66,18 @@ def events_between(start: datetime, end: datetime) -> tuple[list[dict], list[str
     except Exception as ex:
         errors.append(f"Google Calendar: {ex.__class__.__name__}")
 
-    events.sort(key=lambda e: e["start"])
+    seen, once = set(), []
+    for e in sorted(events, key=lambda e: e["start"]):         # the timetable lists one class several times
+        if (key := (e["title"], e["start"], e["end"])) not in seen:
+            seen.add(key)
+            once.append(e)
+    events = once
     return events, errors
+
+
+def short_title(title: str) -> str:
+    """'Waves, Optics and Acoustics Level 4 [Lecture]' -> 'Waves, Optics and Acoustics'."""
+    return re.sub(r"\s+(?:Level \d+)?\s*(?:\[[^\]]*\])?\s*$", "", title).strip() or title
 
 
 def is_deadline(ev: dict) -> bool:

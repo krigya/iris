@@ -64,7 +64,7 @@ def handle(text: str, remote: bool = False) -> str | None:
     if not t or len(t) > 200:
         return None
     for name, pattern, fn in _SKILLS:
-        if len(t) > 80 and name != "remember":           # long requests are never "simple"
+        if len(t) > 80 and name not in ("remember", "remind"):           # long requests are never "simple"
             continue
         m = pattern.fullmatch(t)
         if not m:
@@ -81,4 +81,4 @@ def handle(text: str, remote: bool = False) -> str | None:
     return None
 
 
-from . import model, clock, timers, media, keys, usage, remember  # noqa: E402,F401  (registration order = priority)
+from . import model, clock, timers, reminders, media, keys, usage, weather, briefing, remember  # noqa: E402,F401  (registration order = priority)
